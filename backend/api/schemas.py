@@ -1,6 +1,7 @@
+import json
 from datetime import datetime
-from typing import List, Optional, Dict, Any, Literal
-from pydantic import BaseModel, Field
+from typing import Annotated, List, Optional, Dict, Any, Literal
+from pydantic import AfterValidator, BaseModel, Field, StringConstraints
 
 
 class MessageItem(BaseModel):
@@ -256,8 +257,9 @@ class FindCitationsResponse(BaseModel):
 
 
 class EditorAskAIRequest(BaseModel):
-    selection: str = Field(..., json_schema_extra={"example": "Dual-encoder retrieval reduces query latency by 32%."})
-    instruction: str = Field(..., json_schema_extra={"example": "Critique this claim and suggest how to elaborate with evidence."})
+    # Match the input rails (20000 / 3000) so over-length input is a 422, not silently trimmed.
+    selection: str = Field(..., max_length=20000, json_schema_extra={"example": "Dual-encoder retrieval reduces query latency by 32%."})
+    instruction: str = Field(..., max_length=3000, json_schema_extra={"example": "Critique this claim and suggest how to elaborate with evidence."})
     doc_names: Optional[List[str]] = Field(default=None, json_schema_extra={"example": ["sample2.pdf"]})
     model_name: Optional[str] = Field(default="gemini/gemini-3.7-flash")
     custom_keys: Optional[Dict[str, str]] = Field(default_factory=dict)
@@ -521,10 +523,6 @@ class MoveWorkspaceDocumentsResponse(BaseModel):
 # =============================================================================
 # STANDALONE WRITER DOCUMENTS + LIBRARY FOLDERS
 # =============================================================================
-
-import json
-from typing import Annotated
-from pydantic import AfterValidator, StringConstraints
 
 # Draft endpoint has no cap; 2M characters is the W2 limit for standalone docs.
 WRITER_DOC_MAX_CHARS = 2_000_000

@@ -272,6 +272,8 @@ export default function LibraryView({
         setSelectedIds(new Set());
         await refreshWorkspaces({ notify: true });
         await fetchLibrary();
+      } else {
+        setImportNotification({ type: 'error', message: 'Failed to assign papers to workspace.' });
       }
     } catch (err) {
       setImportNotification({ type: 'error', message: apiErrorMessage(err, 'Failed to assign papers to workspace.') });
@@ -1899,9 +1901,14 @@ export default function LibraryView({
             </div>
           )}
 
-          {/* Import Notification Banner / Toast */}
+          {/* Import Notification Banner / Toast. Success is announced through an always-mounted live region
+              (a status that mounts together with its text is often not announced); errors are role=alert. */}
+          <p role="status" className="sr-only">
+            {importNotification?.type === 'success' ? importNotification.message : ''}
+          </p>
           {importNotification && (
             <div
+              role={importNotification.type === 'error' ? 'alert' : undefined}
               className={`px-3 py-1.5 border-b text-xs flex items-center justify-between shrink-0 select-none z-20 ${
                 importNotification.type === 'success'
                   ? 'bg-emerald-950/70 border-emerald-800/80 text-emerald-200'
@@ -1919,7 +1926,8 @@ export default function LibraryView({
               <button
                 type="button"
                 onClick={() => setImportNotification(null)}
-                className="text-zinc-400 hover:text-zinc-200 p-0.5 rounded cursor-pointer"
+                aria-label="Dismiss notification"
+                className="inline-flex items-center justify-center min-h-[24px] min-w-[24px] text-zinc-400 hover:text-zinc-200 rounded cursor-pointer"
               >
                 <X className="h-3 w-3" />
               </button>
@@ -2316,7 +2324,7 @@ export default function LibraryView({
                               aria-expanded={rowMenu?.anchorId === item.id}
                               aria-label={`Actions for ${item.title || item.doc_name}`}
                               title="Actions"
-                              className={`p-0.5 rounded cursor-pointer transition-colors ${
+                              className={`inline-flex items-center justify-center min-h-[24px] min-w-[24px] rounded cursor-pointer transition-colors ${
                                 isInspecting ? 'text-zinc-300 hover:text-white' : 'text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800'
                               }`}
                             >
@@ -2455,7 +2463,6 @@ export default function LibraryView({
             <aside
               ref={overlayRef}
               role="dialog"
-              aria-modal="true"
               aria-label="Item details"
               tabIndex={-1}
               className="w-full max-w-sm h-full border-l border-zinc-800 bg-zinc-900 shadow-2xl outline-none"
@@ -2768,7 +2775,7 @@ export default function LibraryView({
           <div className="fixed inset-0 z-[60]" onMouseDown={() => closeRowMenu(false)} />
           <div
             ref={rowMenuRef}
-            role={rowMenu.view === 'menu' ? 'menu' : undefined}
+            role={rowMenu.view === 'menu' ? 'menu' : 'group'}
             aria-label="Paper actions"
             onKeyDown={handleRowMenuKeyDown}
             style={{ left: rowMenu.x, top: rowMenu.y }}

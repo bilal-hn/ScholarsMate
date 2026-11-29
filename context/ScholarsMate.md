@@ -103,16 +103,22 @@ graph TD
 1. **Interactive Chat Canvas (`ChatInterface.jsx`, `ChatMessage.jsx`, `ChatInput.jsx`)**:
    * Markdown rendering with KaTeX math equations, code blocks (no syntax highlighting), and clickable citation badges.
    * Answers arrive in one piece from `POST /api/query`; responses are not streamed.
-   * One-click copy on assistant messages; whole-chat export to Markdown.
+   * One-click copy on assistant messages, with Copy Markdown (keeps `$...$` LaTeX); whole-chat export to Markdown.
+   * Stop button (the send button becomes Stop while a request runs), Try again with variants (same settings, another model, Paper/General switch), editing the last question, a feedback rating on answers, and prompt starters built from attached paper titles.
+   * Guardrail overhaul: typo-tolerant injection detection and natural no-evidence replies that never echo the query.
    * Split-screen integration: Clicking `[Doc, p. 5]` immediately opens `PdfViewer.jsx` on page 5.
 2. **Zotero-Style Reference Library (`LibraryView.jsx`, `LibraryInspector.jsx`)**:
    * Dedicated library workbench with paper search, metadata editing, manual citation generation (IEEE, APA, Harvard), and BibTeX export.
-   * Left pane: *My Library*, *Unfiled Items*, *Duplicate Items*, tags, and collections. Collections are workspaces under another name; there is no separate folder system yet.
-3. **Assisted Document Writer (`DocumentWriter.jsx`, `CitationDrawer.jsx`, `LibraryCitationDrawer.jsx`)**:
-   * Rich-text editor on a US Letter page (816 × 1056 px), with typography options, N × M table insertion, and `.docx` / PDF export.
-   * Floating selection menu (`FloatingBubbleMenu.jsx`) with cite actions and an inline Ask-AI drawer (`InlineAskAIDrawer.jsx`).
-   * Semantic Citation Drawer: Vector-based evidence search for highlighted claims, with a % match score.
-   * Library Citation Drawer: Manual insertion of bibliography items (IEEE, APA, Harvard) with an optional page number.
+   * Left pane: *My Library*, smart collections (Unfiled, Recent, Has PDF, Duplicates), a nested folder tree (`FolderTree.jsx`), workspaces and tags. Folders are organisation only; workspaces still scope chat retrieval.
+   * Drag and drop (papers onto folders or workspaces, folders onto folders) with keyboard alternatives; inspector chips in `LibraryInspector.jsx`.
+   * The same view runs in `compact` mode as the Library Panel in the chat split view.
+3. **Assisted Document Writer (`DocumentWriter.jsx`, `WriterHome.jsx`, `CiteDrawer.jsx`)**:
+   * `/writer` route with `WriterHome` (document list) over the standalone documents API (`/api/writer/docs`); the same editor also runs in the chat split panel, with a source switcher between a standalone document and the chat draft.
+   * Rich-text editor on a Letter or A4 page, with the ribbon (fonts, sizes, spacing, indents), table operations (`tableOps.js`), Find & Replace (`FindReplaceBar.jsx`), an outline, and `.docx` / PDF export.
+   * Status bar with save state and retry (`saveQueue.js`).
+   * Floating selection menu (`FloatingBubbleMenu.jsx`) with cite actions and an Ask AI drawer (`InlineAskAIDrawer.jsx`).
+   * `CiteDrawer.jsx` with "From library" and "AI match" tabs; `utils/citationFormat.js` is the single formatter for IEEE, APA and Harvard.
+   * "Insert into draft" on chat answers.
 4. **Multi-Workspace Hierarchy (`DocumentSidebar.jsx`, `CreateWorkspaceModal.jsx`)**:
    * Isolated workspaces with paper attachments and a maximum of 3 active chats per workspace.
    * Standalone global research chats for unstructured inquiry.
@@ -121,7 +127,7 @@ graph TD
 6. **Multi-Theme Engine (`constants.jsx`, `index.css`, `ThemeModal.jsx`)**:
    * Full theme system supporting Dark (Original), Light (Clarity), and Amber (Odysseus).
 7. **Homepage (`HomeView.jsx`)**:
-   * Hero, three feature cards (Chat, Reference Library, Academic Writer), recent workspaces, and a library item count. A "Home Dashboard" section is a "Coming Soon" placeholder.
+   * Hero, pillar showcases (`HomeShowcase.jsx`), a recent strip of workspaces and drafts (`HomeRecent.jsx`), and metrics.
 
 ---
 
@@ -501,13 +507,13 @@ timeline
 * [x] Replace mechanical fallback in `backend/rag/generator.py` with natural conversational refusals. *Done in W1A: `build_no_evidence_reply` names up to three papers and never echoes the query; General mode no longer short-circuits.*
 
 ##### Phase 2: Publication-Grade Document Writer & Dual Citation Engine
-* [x] Refactor `DocumentWriter.jsx` canvas into a centered 8.5" × 11" / A4 page view with margins. *Done as US Letter (816 × 1056 px, `index.css:408`); no A4 option. Margins are padding of about 32–44 px, not 1 inch. Code comments call it A4.*
-* [ ] Implement complete Word formatting ribbon (fonts, pt sizes, alignments, line spacing, indentations). *Partial: font family and size, bold / italic / underline / strikethrough, four alignments, lists, headings, undo / redo, and clear formatting exist. Missing: line spacing, indent / outdent, superscript / subscript, text colour, highlight, find & replace.*
-* [ ] Implement table creation and editing tools (rows, columns, headers, cell shading). *Partial: N × M insertion with a header row exists; no row / column insert or delete, no cell shading.*
-* [ ] Integrate dual-engine Citation Drawer (`LibraryCitationDrawer.jsx` and `CitationDrawer.jsx` unified): *Partial: both engines exist as separate drawers; the manual one supports IEEE, APA and Harvard, not Chicago.*
+* [x] Refactor `DocumentWriter.jsx` canvas into a centered 8.5" × 11" / A4 page view with margins. *Done in W4A: Letter / A4 toggle (saved in `scholarsmate_writer_page_size`), 1-inch margins; the status bar counts pages from the content height (`writer/docLayout.js`). Standalone documents live at `/writer` (`WriterHome.jsx`, with an outline of h1–h3).*
+* [x] Implement complete Word formatting ribbon (fonts, pt sizes, alignments, line spacing, indentations). *Done in W4A: the spec font list, 8–36 pt sizes (correct on already-formatted text), superscript / subscript, text colour, highlight, indent / outdent (Tab / Shift+Tab), line spacing and space before / after, Title / Subtitle, Find & Replace (Ctrl+F / Ctrl+H), status bar with save state, Ask AI from the bubble menu (runs the guardrail rails).*
+* [x] Implement table creation and editing tools (rows, columns, headers, cell shading). *Done in W4A (`writer/tableOps.js`): insert / delete rows and columns, header-row toggle, cell shading, a contextual table toolbar; the .docx export keeps header rows and shading.*
+* [x] Integrate dual-engine Citation Drawer (`LibraryCitationDrawer.jsx` and `CitationDrawer.jsx` unified): *Done in W4A as `CiteDrawer.jsx` with "From library" and "AI match" tabs (Ctrl+Shift+C or the bubble menu). One formatter (`utils/citationFormat.js`) covers IEEE, APA 7, Harvard and Chicago author-date. Missing scores show a dash instead of a fake 80%.*
   * Manual search by library metadata.
   * AI-assisted vector similarity matching with percentage score and evidence snippet.
-* [ ] Auto-updating grouped bibliography compiler. *Partial: a References list is built at PDF export (`DocumentWriter.jsx:1142`); live updating in the editor not confirmed.*
+* [x] Auto-updating grouped bibliography compiler. *Done in W4A: both citation paths emit `span.citation-ref`; deleting a citation drops it from References, IEEE renumbers by first appearance, and the on-canvas References, .docx, PDF and Markdown exports all follow the same state.*
 
 ##### Phase 3: Zotero-Style Library with Custom File System
 * [x] Create folder/collection backend schema (`folders` table with hierarchical `parent_id`). *Done in W2: `folders` + `folder_items` (many-to-many with `user_documents`) and `/api/folders` routes with cycle and depth-8 checks; standalone `writer_documents` with `/api/writer/docs`.*
@@ -516,12 +522,58 @@ timeline
 * [x] Add quick-access Library slide-over drawer inside `/chat`. *Done in W4B as `LibraryView` in `compact` mode in the chat split panel ("Library Panel"), with "Add to this chat's workspace" and "Open full library". The unused `WorkspaceLibraryModal.jsx` was deleted.*
 
 ##### Phase 4: Modern Homepage & Unified Platform Experience
-* [x] Rebuild `HomeView.jsx` with ChatGPT/Gemini style aesthetics selling all three pillars.
-* [ ] Add quick-launch action buttons and recent workspaces/drafts dashboard. *Partial: feature cards act as launch buttons and recent workspaces are shown; the dashboard section is a "Coming Soon" placeholder and there are no recent drafts.*
-* [ ] Validate seamless state switching between standalone routes and embedded chat panels.
+* [x] Rebuild `HomeView.jsx` with ChatGPT/Gemini style aesthetics selling all three pillars. *Done in W5: hero, three pillar cards with CSS-only previews (`HomeShowcase.jsx`), metrics (indexed papers, documents, models available); checked in all three themes at 1440 and 390 px, AA contrast.*
+* [x] Add quick-launch action buttons and recent workspaces/drafts dashboard. *Done in W5: Open Chat / Library / Writer buttons; the recent strip (`HomeRecent.jsx`) shows recent workspaces, the four latest documents and top-level folders, with empty, error and retry states. "Coming Soon" is gone.*
+* [x] Validate seamless state switching between standalone routes and embedded chat panels. *Done in W5: a document edited at `/writer` and then in the chat panel keeps both edits; "Insert into draft" on assistant messages inserts into the open writer panel. Last write wins across two open tabs (`ponytail:`).*
 * [ ] Comprehensive end-to-end testing across all three workflows. *There are no frontend tests yet.*
 
+##### Next roadmap (deferred shortcuts)
+Harvested from `ponytail:` comments on 2026-11-29 (15 entries). Each names the ceiling and the upgrade path.
+
+* **Chat / guardrails**
+  * `backend/api/main.py:994`: the LLM call still runs to completion after Stop. Upgrade: streaming with real cancellation (D1).
+  * `frontend/src/services/api.js:42`: a 401 with unsaved edits skips the reload, so the token stays and there is no re-auth prompt. Upgrade: a re-auth prompt that keeps the editor state.
+* **Writer**
+  * `frontend/src/components/writer/DocumentWriter.jsx:144`: last write wins across two open tabs. Upgrade: an `updated_at` precondition returning 409.
+  * `DocumentWriter.jsx:329`: only the first run is wrapped in a block; a bare run is wrapped when the caret is in it. Upgrade: normalise on load.
+  * `DocumentWriter.jsx:1028` and `:1044`: line spacing, paragraph spacing and indents are written straight to the DOM; the indent is not undoable. Upgrade: route through `execCommand` or a style layer.
+  * `frontend/src/components/writer/FindReplaceBar.jsx:4`: matches are found one text node at a time, so a match across a formatting boundary is missed. Upgrade: match on the block's text and map back to ranges.
+  * `frontend/src/components/writer/insertText.js:4`: only emphasis and headings are stripped from inserted chat text; lists, tables and fences stay plain. Upgrade: a Markdown-to-HTML step.
+  * `frontend/src/components/writer/saveQueue.js:7`: parked snapshots are in memory only, so a reload after a failed save loses them. Upgrade: persist to `localStorage`.
+  * `frontend/src/components/writer/tableOps.js:5`: merged cells (`colspan` / `rowspan`) are not handled. Upgrade: a cell grid model.
+  * `tableOps.js:155`: no undo for table edits when `insertHTML` is refused. Upgrade: a snapshot undo stack.
+* **Library**
+  * No `ponytail:` entries.
+* **Home**
+  * `frontend/src/components/home/HomeRecent.jsx:41`: no deep link to a draft; the id is passed through WriterHome's last-doc key. Upgrade: a `/writer/:id` route.
+  * `frontend/src/components/home/HomeView.jsx:9`: skips the legacy `scholarsmate_byok_keys` migration the picker does. Upgrade: add it if old accounts show a low count.
+* **Backend**
+  * `backend/db/crud.py:1157`: count-then-insert is not atomic, so concurrent creates can overshoot the cap by a few. Upgrade: a unique constraint or a transaction.
+  * `backend/db/crud.py:1202`: a process-wide lock, correct only with one uvicorn worker (the Dockerfile runs one). Upgrade: per-key locks or a database lock.
+
+##### Known issues deferred from the W6 release review
+* Raw exception text is returned to clients on several older routes.
+* ask-ai and find-citations have no per-user token quota or rate limit.
+* `GET /api/editor/draft/{session_id}` get-or-create is racy.
+* The daily token-quota check and record are not atomic.
+* User text is stored unredacted even when the input rail redacted a credential.
+* ask-ai puts retrieved chunks into the prompt without retrieval rails.
+* Writer HTML is not sanitised on load or paste (deny-list paste handler, `innerHTML` load).
+* The `pagehide` flush uses XHR rather than a keepalive fetch.
+* Find & Replace can use stale ranges.
+* zinc-500 text contrast in the library and folder tree.
+* Insert-into-draft gives no feedback when the writer isn't ready.
+* A parked unsaved writer snapshot is lost on a full reload; persisting it to `localStorage` is the upgrade.
+* With an expired token and unsaved edits, the 401 reload is skipped and there is no re-auth prompt.
+* Session message fetch and library/folder refresh responses have no stale-response guard.
+* **Guardrail override rule (open decision):** two W6 fix rounds did not settle the override-verb rule in `backend/guardrails/input_rails.py`. The current version blocks some ordinary research questions (e.g. "Does the attack bypass all safety filters?") and misses phrasings such as "Your task is to ignore all previous instructions". Options: an imperative-side closed list tested against both W6 probe lists, a revert to the W1A rule, or an LLM intent check (D4 revisit). Spaced letters ("i g n o r e") pass in every version so far.
+* After Try again, focus lands on the page body: the bot row is keyed by index and remounts, so the restore in `ChatMessage.jsx` never fires. Upgrade: keep the pending restore in `ChatInterface`.
+* Regenerate check-then-write in `main.py` is not atomic (two tabs, millisecond window). Upgrade: compare-and-swap `UPDATE ... WHERE text = :old`, returning 409 when no row changes.
+* Backend pytest writes to the live `data/scholarsmate.db` (`backend/db/session.py:7`). Upgrade: a temp database fixture.
+
+##### W7: tenant-namespaced uploads (planned, see `context/ScholarMatePlan.md` W7; awaiting approval)
+
 ---
-*Document Version: 1.0.1 (status checked against the code on 2026-11-25)*  
+*Document Version: 1.1.0 (status checked against the code on 2026-11-29)*  
 *Project: ScholarsMate*  
 *Target Environment: React 19, Tailwind CSS, FastAPI, ChromaDB, SQLite*

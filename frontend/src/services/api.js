@@ -38,13 +38,18 @@ apiClient.interceptors.request.use((config) => {
   return config;
 });
 
+// Functions that return true while the user has edits not yet saved (the writer registers one).
+// ponytail: a 401 with unsaved edits skips the reload, so the token stays and the writer's own
+// retry keeps failing until the user saves elsewhere or signs in again; add a re-auth prompt if it matters.
+export const unsavedGuards = new Set();
+
 // Automatically catch 401 Unauthorized (expired Google token) and revert cleanly to Guest Mode
 apiClient.interceptors.response.use(
   (response) => response,
   (error) => {
     if (error.response && error.response.status === 401) {
       const existingToken = localStorage.getItem('scholarsmate_auth_token');
-      if (existingToken) {
+      if (existingToken && ![...unsavedGuards].some((hasUnsaved) => hasUnsaved())) {
         console.warn('Google session expired. Clearing token and reverting to guest mode.');
         localStorage.removeItem('scholarsmate_auth_token');
         window.location.reload();

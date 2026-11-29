@@ -469,6 +469,53 @@ Size: Large. Review: Opus `max`.
    - `context/design.md`: routes, components, and the "Not built yet" markers.
 5. **Commit and PR** only on the user's go-ahead.
 
+### W7: Tenant-namespaced uploads (needs the user's approval before building)
+Size: Large (data migration, trust boundary). Build: Sonnet `high`, two slices (below). Review: a fresh Opus subagent at `xhigh`, then `/security-review`.
+Added 2026-11-29. Anchors come from a grep that day.
+
+**Problem.** Route-level ownership (`user_documents`) is enforced. The storage and vector layers are still shared:
+- Files are written to `data/uploads/<filename>` (`main.py:137` `UPLOADS_DIR`, served from `api/documents.py:10`). If two users upload the same file name, the second upload overwrites the first.
+- Chunk ids are `"{doc}::p{n}::{i}"` (`ingestion/pipeline.py:147`, `ingestion/text_chunker.py:41`), and `vector_store.py:64–70` upserts them. A second user's same-named paper therefore overwrites the first user's chunks.
+- Dedup is global by `file_hash` (`vector_store.py:44`, `pipeline.py:123`). A second user's identical upload is skipped, so they depend on chunks the first user can delete.
+- Chunk metadata has no `user_id`. Reads filter by `source` only (`vector_store.py:102`, `:120`) or scan everything (`vector_store.py:143`, `:161`; `main.py:2135`).
+
+**Decisions**
+| # | Decision | Why |
+|---|---|---|
+| D11 | `doc_name` stays the user-facing identity. Every chunk gets a `user_id` metadata key, and every Chroma read filters on it. Source strings are not renamed. | `doc_names` appear in workspace, session, draft and citation JSON. Renaming sources would mean migrating all of them. |
+| D12 | Files live at `data/uploads/<user_id>/<filename>`. A single helper, `user_upload_path(user_id, filename)`, is used by every reader and writer. It rejects any name where `Path(name).name != name`. | One choke point, and it closes path traversal too. |
+| D13 | New chunk ids are `u{user_id}::{doc}::p{n}::{i}`. Dedup becomes per user: `{"$and": [{"user_id": uid}, {"file_hash": h}]}`. | Ids can't collide across users, and no user depends on another user's chunks. |
+| D14 | The migration is a standalone, idempotent script, `backend/scripts/migrate_tenant_uploads.py`, with `--dry-run`. Back up `chroma_db/` and `data/uploads/`, then run it once by hand. It never runs at startup. | Easy to rehearse, and nothing changes in prod until someone chooses to run it. |
+| D15 | Reads fail closed: a chunk without `user_id` is invisible. | A missed read site leaks nothing. The cost is that un-migrated chunks vanish until the script runs, so run it before deploying. |
+
+**Slice A: write path and read path** (one builder, because both halves edit `vector_store.py`)
+1. Add `user_upload_path` and `user_where(user_id, extra=None)` helpers.
+2. Upload route and every ingest site:
+   - Covers the upload route plus every `UserDocument(` construction site (`main.py` ×6, `db/document_service.py:179`).
+   - Each site passes `user_id` into the pipeline, so chunk metadata and chunk ids carry it.
+   - Dedup is per user.
+3. Deleting a document removes only that user's chunks and file. The `api/documents.py` serving route resolves the file from the caller's directory.
+4. Every Chroma `get`/`query` goes through `user_where`. This includes `retriever.py`, `literature_review.py`, `summary_worker.py` and the full scans. `summary_worker` runs without a request, so it must receive `user_id` explicitly.
+5. Gate: `rg "collection\.(get|query)\(" backend` finds no call that bypasses `user_where`.
+
+**Slice B: migration script** (runs in parallel with A, since the metadata contract is fixed above). For each `(user_id, doc_name)` in `user_documents`:
+- Copy the file into that user's directory.
+- Chunks with `source=doc_name` and no `user_id`:
+  - With one owner, `collection.update` adds `user_id`. Old ids stay, and they remain unique.
+  - With several owners, copy the chunks (with their embeddings) under prefixed ids for each owner, then delete the originals.
+- Chunks with no owner are reported, never deleted. Old files are removed only with `--delete-old`.
+
+**Tests** (pytest; override `get_current_user`; use a temp Chroma):
+- Two users upload the same file name with different content. Each one retrieves and opens only their own file.
+- The same content from two users is indexed for both. Deleting it for one user keeps it for the other.
+- A path-traversal file name is rejected.
+- A chunk without `user_id` is never returned.
+- Migration: a second run changes nothing, multi-owner chunks are split, and `--dry-run` writes nothing.
+
+**Verify:** pytest stays at baseline plus the new tests. Then rehearse the migration on a copy of the dev `chroma_db/` and `data/uploads/`: run `--dry-run`, then the real run, then confirm chat still cites the existing papers.
+**Accept:** every test passes, the grep gate is clean, and the security review finds no cross-tenant read or write.
+**Out of scope:** referencing papers by id instead of name in workspaces (noted in §3), and S3 or other object storage.
+
 ## 6. At a glance
 
 | Wave | Size | Builder | Reviewer | Skills / MCP | Runs in parallel with |
@@ -482,6 +529,7 @@ Size: Large. Review: Opus `max`.
 | W4B | Standard | Sonnet high | Opus xhigh | Playwright | W4A |
 | W5 | Standard | Sonnet medium | Opus xhigh | impeccable, 21st-ui-explore, ux-copy, web-design-guidelines, accessibility-review, Playwright | — |
 | W6 | Large | — | Opus max | deep-review, ponytail-review, security-review, ponytail-debt | — |
+| W7 | Large | Sonnet high ×2 | fresh Opus xhigh | security-review | slices A and B in parallel |
 
 ## 7. Risks
 

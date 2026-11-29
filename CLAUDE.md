@@ -10,7 +10,7 @@ Active plan: `context/ScholarMatePlan.md`. Run one wave at a time and read only 
 - Frontend dev server (`frontend/`): `npm run dev` (port 5173, the only CORS origin the backend allows)
 - Frontend lint (`frontend/`): `npm run lint`
 - Frontend build (`frontend/`): `npm run build`
-- Frontend unit tests: `node --test "frontend/src/utils/*.test.js" "frontend/src/components/library/*.test.js"` (Node 22 needs the glob form; a bare directory fails)
+- Frontend unit tests: `node --test "frontend/src/utils/*.test.js" "frontend/src/components/library/*.test.js" "frontend/src/components/writer/*.test.js"` (Node 22 needs the glob form; a bare directory fails)
 
 ## Baseline (2026-11-25, before the plan)
 

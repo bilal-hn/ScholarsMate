@@ -1,4 +1,5 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, forwardRef, useImperativeHandle } from 'react';
+import { answerToHtml } from './insertText';
 import {
   X,
   Undo2,
@@ -44,6 +45,9 @@ import InlineAskAIDrawer from './InlineAskAIDrawer';
 import FindReplaceBar from './FindReplaceBar';
 import { tableHtml, getCellContext, runTableOp, applyTableHtml, SHADE_COLORS } from './tableOps';
 import { PAGE_SIZES, exportDocx, exportPdf, markdownText, downloadMarkdown } from './docExport';
+import { countPages } from './docLayout';
+import { saveQueue, setPersist, isRetryable, nextSeq, sourceKeyOf } from './saveQueue';
+import ParkedNotice from './ParkedNotice';
 import {
   normalizeStyle,
   inTextLabel,
@@ -58,6 +62,7 @@ import {
   editorAskAIAPI,
   getWriterDocAPI,
   updateWriterDocAPI,
+  unsavedGuards,
 } from '../../services/api';
 
 const FONT_FAMILIES = [
@@ -116,6 +121,8 @@ const PAGE_SIZE_KEY = 'scholarsmate_writer_page_size';
 const CITE_STYLE_KEY = 'scholarsmate_writer_cite_style';
 const SAVE_DEBOUNCE_MS = 1200;
 const SAVE_RETRY_MS = 8000;
+const ASK_MAX_SELECTION = 20000; // the server answers 422 beyond these
+const ASK_MAX_INSTRUCTION = 3000;
 
 const readPref = (key, fallback) => {
   try {
@@ -135,11 +142,13 @@ const writePref = (key, value) => {
 const BLOCK_SELECTOR = 'p, h1, h2, h3, h4, blockquote, li, :scope > div';
 
 // Writes one autosave snapshot through the branch for its source.
+// ponytail: last write wins, no conflict detection across two open tabs; add an updated_at precondition (409) if users hit it.
 const persistSnapshot = async (snap) => {
   if (snap.sourceType === 'doc') {
     const saved = await updateWriterDocAPI(snap.sourceId, {
-      // The server rejects blank titles, so omit it and keep the stored one.
-      title: snap.title.trim() || undefined,
+      // Send the title only if this editor changed it: a rename from the sidebar must not be
+      // reverted by a stale title. The server also rejects blank titles, so omit those too.
+      title: snap.titleEdited ? snap.title.trim() || undefined : undefined,
       content_html: snap.html,
       citations_data: snap.citations,
     });
@@ -155,19 +164,11 @@ const persistSnapshot = async (snap) => {
   }
 };
 
-// Saves that have been started but not finished, by source. A DocumentWriter that mounts for the
-// same source waits for them before it loads, so it can never read content older than its own edits.
-const savesInFlight = new Map();
-const trackSave = (key, promise) => {
-  const prev = savesInFlight.get(key);
-  const chained = Promise.allSettled(prev ? [prev, promise] : [promise]).then(() => {});
-  savesInFlight.set(key, chained);
-  chained.then(() => {
-    if (savesInFlight.get(key) === chained) savesInFlight.delete(key);
-  });
-  return promise;
-};
-const sourceKeyOf = (type, id) => `${type}:${id}`;
+// One PUT per source at a time; a failed snapshot stays parked in saveQueue after its editor unmounts,
+// and the next mount of that source re-sends it (see saveQueue.js).
+setPersist(persistSnapshot);
+// A 401 must not reload the page (dropping edits) while a failed snapshot is parked.
+unsavedGuards.add(() => saveQueue.parkedSnapshots().length > 0);
 
 const textToHtml = (text) =>
   text
@@ -321,7 +322,20 @@ function TableGrid({ onPick }) {
   );
 }
 
-export default function DocumentWriter({
+const BLOCK_TAGS = new Set(['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'UL', 'OL', 'TABLE', 'BLOCKQUOTE', 'HR', 'PRE', 'FIGURE']);
+const isBareInline = (n) => (n.nodeType === Node.TEXT_NODE ? n.textContent.trim() !== '' : n.nodeType === Node.ELEMENT_NODE && !BLOCK_TAGS.has(n.tagName));
+
+// Wrap a leading run of top-level inline content (text typed into a fresh editor, or saved that
+// way) in a <p>, so the paragraph tools (spacing, indent, Title/Subtitle) see the first line.
+// ponytail: only the first run is wrapped; a bare run after a block is wrapped when the caret is in it (see handleEditorInput).
+function wrapLeadingInline(ed) {
+  if (!ed.firstChild || !isBareInline(ed.firstChild)) return;
+  const p = document.createElement('p');
+  while (ed.firstChild && (ed.firstChild.nodeType === Node.TEXT_NODE || !BLOCK_TAGS.has(ed.firstChild.tagName))) p.appendChild(ed.firstChild);
+  ed.insertBefore(p, ed.firstChild);
+}
+
+const DocumentWriter = forwardRef(function DocumentWriter({
   source, // { type: 'session' | 'doc', id }
   onSaved, // optional: called with the saved doc after a standalone-doc autosave
   documents = [],
@@ -333,12 +347,14 @@ export default function DocumentWriter({
   autoFocusTitle = false, // focus the title once the document has loaded (a fresh "New" doc)
   onHeadingsChange, // optional: called with [{ level, text }] for the outline
   onOutlineReady, // optional: called with scrollToHeading(index), or null on unmount
-}) {
+  externalTitle, // optional: { id, title } when the sidebar renames the open document
+}, ref) {
   const sourceType = source?.type;
   const sourceId = source?.id;
   const editorRef = useRef(null);
   const canvasRef = useRef(null); // the full document canvas (incl. references)
   const titleRef = useRef(null);
+  const titleEditedRef = useRef(false); // the user typed in the title field since the last load/rename
   const [title, setTitle] = useState('');
   const [citations, setCitations] = useState([]);
   const [citationStyle, setCitationStyleState] = useState(() => normalizeStyle(readPref(CITE_STYLE_KEY, 'ieee')));
@@ -378,6 +394,8 @@ export default function DocumentWriter({
   const [citeCandidates, setCiteCandidates] = useState([]);
   const [citeSearching, setCiteSearching] = useState(false);
   const searchedClaimRef = useRef(null);
+  const [citeError, setCiteError] = useState('');
+  const citeSeqRef = useRef(0); // newest search wins; an older response is dropped
 
   // Ask AI drawer
   const [isAskOpen, setIsAskOpen] = useState(false);
@@ -386,6 +404,8 @@ export default function DocumentWriter({
   const [askResult, setAskResult] = useState('');
   const [askThinking, setAskThinking] = useState('');
   const [askCanApply, setAskCanApply] = useState(true);
+  const askSeqRef = useRef(0); // newest Ask AI request wins; closing or reopening the drawer cancels
+  const [exportNotice, setExportNotice] = useState('');
 
   // Find & Replace
   const [find, setFind] = useState(null); // { replace, query, nonce } while open
@@ -487,6 +507,13 @@ export default function DocumentWriter({
   // --------------------------------------------------------------------------
   // Draft load
   // --------------------------------------------------------------------------
+  // Autosave state (the logic is further down); declared first because the load effect uses it.
+  const autoSaveTimerRef = useRef(null);
+  const pendingSaveRef = useRef(null);
+  const inFlightRef = useRef(false); // at most one save per editor is on the wire
+  const flushRef = useRef(null); // lets a failed save schedule its own retry
+  const disposedRef = useRef(false); // set on unmount: nothing may retry after it
+
   const loadedRef = useRef(false); // true only after a successful load; gates all saves
   const [loadError, setLoadError] = useState(false);
   const [loadNonce, setLoadNonce] = useState(0);
@@ -502,12 +529,22 @@ export default function DocumentWriter({
       if (!sourceId) return;
       try {
         // A previous instance for this source may still be saving; read only after it lands.
-        await savesInFlight.get(sourceKeyOf(sourceType, sourceId));
-        const draft = sourceType === 'doc'
-          ? await getWriterDocAPI(sourceId)
-          : await getDraftAPI(sourceId);
+        const key = sourceKeyOf(sourceType, sourceId);
+        await saveQueue.settled(key);
+        // A save that failed when the last editor closed: send it again before reading the server copy.
+        // If it still fails, edit the parked snapshot itself rather than stale server content.
+        // ponytail: sent unconditionally, so it can overwrite a newer edit made on another device; send an
+        // updated_at precondition (409 on mismatch) with the PUT to close that.
+        if (saveQueue.parked(key)) await saveQueue.send(saveQueue.parked(key)).catch(() => {});
+        const parked = saveQueue.parked(key);
+        const draft = parked
+          ? { title: parked.title, content_html: parked.html, citations_data: parked.citations }
+          : sourceType === 'doc'
+            ? await getWriterDocAPI(sourceId)
+            : await getDraftAPI(sourceId);
         if (!draft) throw new Error('empty load result');
         if (isMounted) {
+          titleEditedRef.current = !!parked?.titleEdited;
           setTitle(draft.title && draft.title !== 'Fyp' ? draft.title : '');
           const loaded = Array.isArray(draft.citations_data) ? draft.citations_data : [];
           citationsRef.current = loaded;
@@ -523,7 +560,8 @@ export default function DocumentWriter({
               .replace(/<div[^>]*id="reference-[^"]*"[^>]*>[\s\S]*?<\/div>/gi, '')
               .replace(/<h[1-6][^>]*>References\s*&\s*Bibliography<\/h[1-6]>/gi, '');
 
-            editorRef.current.innerHTML = initialHtml || '';
+            editorRef.current.innerHTML = initialHtml || '<p><br></p>';
+            wrapLeadingInline(editorRef.current);
             seenRef.current = new Set(
               Array.from(editorRef.current.querySelectorAll('span.citation-ref[data-citation-id]')).map((el) => el.dataset.citationId)
             );
@@ -533,7 +571,14 @@ export default function DocumentWriter({
           }
           loadedRef.current = true;
           setLoadError(false);
-          setSaveStatus('saved');
+          if (parked) {
+            // Keep it pending: it saves again with the next edit or the retry below.
+            pendingSaveRef.current = parked;
+            autoSaveTimerRef.current = setTimeout(() => flushRef.current?.(), SAVE_RETRY_MS);
+            setSaveStatus('error');
+          } else {
+            setSaveStatus('saved');
+          }
           if (autoFocusRef.current) {
             autoFocusRef.current = false;
             titleRef.current?.focus();
@@ -552,6 +597,19 @@ export default function DocumentWriter({
     };
   }, [sourceType, sourceId, loadNonce, updateStats]);
 
+  // A rename from the sidebar: show it, and make sure no pending snapshot sends the old title back.
+  const [seenExternalTitle, setSeenExternalTitle] = useState(externalTitle);
+  if (externalTitle !== seenExternalTitle) {
+    setSeenExternalTitle(externalTitle);
+    if (externalTitle?.id === sourceId) setTitle(externalTitle.title);
+  }
+  useEffect(() => {
+    if (!externalTitle || externalTitle.id !== sourceId) return;
+    titleEditedRef.current = false;
+    saveQueue.retitle(sourceKeyOf(sourceType, sourceId), externalTitle.title); // a parked copy must not revert it either
+    if (pendingSaveRef.current) pendingSaveRef.current = { ...pendingSaveRef.current, title: externalTitle.title, titleEdited: false };
+  }, [externalTitle, sourceType, sourceId]);
+
   // --------------------------------------------------------------------------
   // Autosave
   //
@@ -559,39 +617,37 @@ export default function DocumentWriter({
   // waiting for the debounce or its save failed. Snapshots are plain objects taken at edit
   // time, so a timer never reads an editor that may have unmounted.
   // --------------------------------------------------------------------------
-  const autoSaveTimerRef = useRef(null);
-  const pendingSaveRef = useRef(null);
-  const inFlightRef = useRef(0);
-  const flushRef = useRef(null); // lets a failed save schedule its own retry
-  const seqRef = useRef(0); // stamps each snapshot, newest highest
-  const savedSeqRef = useRef(0); // highest snapshot that reached the server
-  const disposedRef = useRef(false); // set on unmount: nothing may retry after it
 
   const flushNow = useCallback(async () => {
     const snap = pendingSaveRef.current;
-    if (!snap || disposedRef.current) return;
+    // One PUT at a time: while one is in flight the newest snapshot waits here and the `finally` sends it.
+    if (!snap || disposedRef.current || inFlightRef.current) return;
     pendingSaveRef.current = null;
     if (autoSaveTimerRef.current) {
       clearTimeout(autoSaveTimerRef.current);
       autoSaveTimerRef.current = null;
     }
-    inFlightRef.current += 1;
+    inFlightRef.current = true;
     setSaveStatus('saving');
+    let saved = false;
     try {
-      await trackSave(sourceKeyOf(snap.sourceType, snap.sourceId), persistSnapshot(snap));
-      savedSeqRef.current = Math.max(savedSeqRef.current, snap.seq);
+      await saveQueue.send(snap);
+      saved = true;
       if (!pendingSaveRef.current) setSaveStatus('saved');
     } catch (err) {
       console.error('Failed to auto-save draft:', err);
-      // Keep the content and retry, but never a snapshot that a newer one has superseded
-      // (it would overwrite newer text), and never after the editor is gone.
-      if (!pendingSaveRef.current && snap.seq > savedSeqRef.current && !disposedRef.current) {
-        pendingSaveRef.current = snap;
-        autoSaveTimerRef.current = setTimeout(() => flushRef.current?.(), SAVE_RETRY_MS);
+      // A failed snapshot is parked in saveQueue, so it survives this editor. While mounted, keep the
+      // newest content pending and retry; a newer pending snapshot supersedes this one.
+      if (!disposedRef.current) {
+        if (!pendingSaveRef.current) pendingSaveRef.current = snap;
+        if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
+        // A 4xx other than 408/429 (deleted, too large) will not succeed later: wait for the manual Retry.
+        autoSaveTimerRef.current = isRetryable(err) ? setTimeout(() => flushRef.current?.(), SAVE_RETRY_MS) : null;
         setSaveStatus('error');
       }
     } finally {
-      inFlightRef.current -= 1;
+      inFlightRef.current = false;
+      if (saved && pendingSaveRef.current && !disposedRef.current) flushRef.current?.();
     }
   }, []);
 
@@ -605,12 +661,13 @@ export default function DocumentWriter({
     const html = newHtml ?? editorRef.current?.innerHTML;
     if (html == null) return;
     pendingSaveRef.current = {
-      seq: ++seqRef.current,
+      seq: nextSeq(),
       sourceType,
       sourceId,
       onSaved,
       html,
       title: newTitle !== undefined ? newTitle : title,
+      titleEdited: titleEditedRef.current,
       citations: newCitations !== undefined ? newCitations : citationsRef.current,
     };
     setSaveStatus('unsaved');
@@ -619,6 +676,7 @@ export default function DocumentWriter({
   }, [sourceType, sourceId, onSaved, title, flushNow]);
 
   // On unmount or source change, flush a pending autosave instead of dropping or corrupting it.
+  // A failure is parked in saveQueue and re-sent when this source is opened again.
   useEffect(() => {
     disposedRef.current = false;
     return () => {
@@ -627,26 +685,38 @@ export default function DocumentWriter({
       autoSaveTimerRef.current = null;
       const snap = pendingSaveRef.current;
       pendingSaveRef.current = null;
-      if (snap) {
-        trackSave(sourceKeyOf(snap.sourceType, snap.sourceId), persistSnapshot(snap)).catch((err) =>
-          console.error('Failed to flush draft:', err)
-        );
-      }
+      if (snap) saveQueue.send(snap).catch((err) => console.error('Failed to flush draft:', err));
     };
   }, [sourceType, sourceId]);
 
-  // Warn before leaving with unsaved work; on pagehide make a best-effort save.
+  // Parked snapshots of other documents (their editor is gone): ParkedNotice shows them with Retry/Dismiss.
+  const [otherParked, setOtherParked] = useState(0);
+  const mineKey = sourceKeyOf(sourceType, sourceId);
   useEffect(() => {
+    const read = () =>
+      setOtherParked(saveQueue.parkedSnapshots().filter((p) => sourceKeyOf(p.sourceType, p.sourceId) !== mineKey).length);
+    read();
+    return saveQueue.subscribe(read);
+  }, [mineKey]);
+  // While an editor is mounted it owns the notice; App's toast shows only when none is.
+  useEffect(() => saveQueue.attachEditor(), []);
+
+  // Warn before leaving with an unsaved edit (parked ones are covered by saveQueue's own listener, and by the
+  // 401 guard in api.js); on pagehide make a best-effort save.
+  useEffect(() => {
+    const hasUnsaved = () => !!pendingSaveRef.current || inFlightRef.current || saveQueue.parkedSnapshots().length > 0;
     const warn = (e) => {
-      if (pendingSaveRef.current || inFlightRef.current > 0) {
+      if (hasUnsaved()) {
         e.preventDefault();
         e.returnValue = '';
       }
     };
     const flush = () => flushNow();
+    unsavedGuards.add(hasUnsaved);
     window.addEventListener('beforeunload', warn);
     window.addEventListener('pagehide', flush);
     return () => {
+      unsavedGuards.delete(hasUnsaved);
       window.removeEventListener('beforeunload', warn);
       window.removeEventListener('pagehide', flush);
     };
@@ -656,11 +726,56 @@ export default function DocumentWriter({
   const handleEditorInput = useCallback(() => {
     const ed = editorRef.current;
     if (!ed) return;
+    // Backspacing the last paragraph away can leave typed text as a bare top-level node; make it a <p>.
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount && ed.contains(sel.anchorNode) && sel.anchorNode !== ed) {
+      let top = sel.anchorNode;
+      while (top.parentNode !== ed) top = top.parentNode;
+      if (isBareInline(top)) document.execCommand('formatBlock', false, 'p');
+    } else if (sel && sel.anchorNode === ed && ed.childNodes.length === 0) {
+      ed.innerHTML = '<p><br></p>';
+      const r = document.createRange();
+      r.setStart(ed.firstChild, 0);
+      r.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(r);
+    }
     const synced = syncCitations();
     updateStats();
     setContentKey((k) => k + 1);
     triggerAutoSave(ed.innerHTML, title, synced);
   }, [syncCitations, updateStats, triggerAutoSave, title]);
+
+  // Lets the chat panel drop an answer into this draft: at the caret if there was one in the
+  // editor, else at the end. insertHTML keeps Ctrl+Z working; handleEditorInput then saves it.
+  useImperativeHandle(ref, () => ({
+    insertText(text) {
+      const ed = editorRef.current;
+      const html = answerToHtml(text);
+      if (!ed || !html || !loadedRef.current) return false;
+      const sel = window.getSelection();
+      const saved = savedSelectionRange.current;
+      const range = document.createRange();
+      if (saved && ed.contains(saved.commonAncestorContainer)) {
+        range.setStart(saved.endContainer, saved.endOffset);
+        range.collapse(true);
+      } else {
+        range.selectNodeContents(ed);
+        range.collapse(false);
+      }
+      ed.focus();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      if (!document.execCommand('insertHTML', false, html)) {
+        // no focus (e.g. a hidden tab): insert by hand, without undo
+        const tpl = document.createElement('template');
+        tpl.innerHTML = html;
+        range.insertNode(tpl.content);
+      }
+      handleEditorInput();
+      return true;
+    },
+  }), [handleEditorInput]);
 
   // --------------------------------------------------------------------------
   // Page size and page count
@@ -676,15 +791,32 @@ export default function DocumentWriter({
     const recalc = () => {
       if (!canvasRef.current || !editorRef.current) return;
       const breaks = editorRef.current.querySelectorAll('.word-page-break, .page-break').length;
-      const byHeight = Math.ceil((canvasRef.current.scrollHeight || 0) / page.h);
-      setPageCount(Math.max(1 + breaks, byHeight));
+      // Height the content needs, not the canvas's own height: the canvas has a sheet-sized
+      // min-height and the editor a 600px one, so a one-line document would otherwise measure as
+      // title + 600px + padding + references and spill onto a second page.
+      const canvas = canvasRef.current;
+      const cs = window.getComputedStyle(canvas);
+      let needed = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+      Array.from(canvas.children).forEach((child) => {
+        const ccs = window.getComputedStyle(child);
+        needed += parseFloat(ccs.marginTop) + parseFloat(ccs.marginBottom);
+        if (child === editorRef.current) {
+          const r = document.createRange();
+          r.selectNodeContents(child);
+          needed += r.getBoundingClientRect().height;
+        } else {
+          needed += child.offsetHeight;
+        }
+      });
+      setPageCount(countPages(needed, page.h, breaks));
     };
     recalc();
     if (!canvasRef.current) return;
     const observer = new ResizeObserver(recalc);
     observer.observe(canvasRef.current);
+    observer.observe(editorRef.current);
     return () => observer.disconnect();
-  }, [citations, page.h]);
+  }, [citations, page.h, contentKey]);
 
   // --------------------------------------------------------------------------
   // Outline hook for WriterHome
@@ -842,15 +974,23 @@ export default function DocumentWriter({
       setBaseFontSize(pt);
       return;
     }
-    // With styleWithCSS, execCommand wraps the selection in span[style="font-size: xxx-large"].
-    // Set the real size on those spans in place (no node replacement), so the browser's own
-    // undo/redo history stays valid.
+    // With styleWithCSS, execCommand wraps the selection in span[style="font-size: xxx-large"], or
+    // merges that style into an existing inline element it covers exactly (<sup>, <b>, a span), so
+    // match any element, not only spans. Set the real size in place (no node replacement), so the
+    // browser's own undo/redo history stays valid.
     document.execCommand('styleWithCSS', false, true);
     document.execCommand('fontSize', false, '7');
     document.execCommand('styleWithCSS', false, false);
     const range = window.getSelection().getRangeAt(0);
-    ed.querySelectorAll('span[style*="xxx-large"]').forEach((span) => {
-      if (range.intersectsNode(span)) span.style.fontSize = `${pt}pt`;
+    ed.querySelectorAll('[style*="xxx-large"]').forEach((el) => {
+      if (range.intersectsNode(el)) el.style.fontSize = `${pt}pt`;
+    });
+    // Fallback if the browser emitted legacy <font size="7"> instead of CSS.
+    ed.querySelectorAll('font[size="7"]').forEach((f) => {
+      const span = document.createElement('span');
+      span.style.fontSize = `${pt}pt`;
+      while (f.firstChild) span.appendChild(f.firstChild);
+      f.replaceWith(span);
     });
     handleEditorInput();
   };
@@ -959,16 +1099,23 @@ export default function DocumentWriter({
   };
 
   const runCiteSearch = useCallback(async (claim) => {
+    const mine = ++citeSeqRef.current; // a newer search makes this one's answer stale
     searchedClaimRef.current = claim;
     setCiteSearching(true);
     setCiteCandidates([]);
+    setCiteError('');
     try {
       const res = await findCitationsAPI(claim, documents.map((d) => d.doc_name), 5);
-      setCiteCandidates(res.candidates || []);
+      if (mine === citeSeqRef.current) setCiteCandidates(res.candidates || []);
     } catch (err) {
       console.error('Failed to search citations:', err);
+      if (mine === citeSeqRef.current) {
+        const detail = err.response?.data?.detail;
+        setCiteError(typeof detail === 'string' && detail ? detail : 'Citation search failed. Check your connection and try again.');
+        searchedClaimRef.current = null; // so switching tabs searches again
+      }
     } finally {
-      setCiteSearching(false);
+      if (mine === citeSeqRef.current) setCiteSearching(false);
     }
   }, [documents]);
 
@@ -1090,6 +1237,8 @@ export default function DocumentWriter({
   };
 
   const closeAsk = () => {
+    askSeqRef.current += 1; // drop a response still in flight
+    setAskLoading(false);
     setIsAskOpen(false);
     if (!selectRange(askRangeRef.current)) restoreEditorSelection();
   };
@@ -1107,15 +1256,28 @@ export default function DocumentWriter({
     setAskResult('');
     setAskThinking('');
     setAskCanApply(true);
+    askSeqRef.current += 1; // a request from the previous selection must not land here
+    setAskLoading(false);
     setBubblePosition(null);
     setIsCiteOpen(false);
     setIsAskOpen(true);
   };
 
   const submitAsk = async (instruction) => {
+    const mine = ++askSeqRef.current;
+    setAskThinking('');
+    if (askSelection.length > ASK_MAX_SELECTION || instruction.length > ASK_MAX_INSTRUCTION) {
+      setAskResult(
+        askSelection.length > ASK_MAX_SELECTION
+          ? 'That selection is too long for Ask AI (max 20,000 characters). Select a shorter passage.'
+          : 'That instruction is too long for Ask AI (max 3,000 characters). Shorten it.'
+      );
+      setAskCanApply(false);
+      setAskLoading(false);
+      return;
+    }
     setAskLoading(true);
     setAskResult('');
-    setAskThinking('');
     try {
       const res = await editorAskAIAPI({
         selection: askSelection,
@@ -1123,14 +1285,24 @@ export default function DocumentWriter({
         docNames: documents.map((d) => d.doc_name),
         modelName: currentModel || null,
       });
+      if (mine !== askSeqRef.current) return;
       setAskResult(res.result || '');
       setAskThinking(res.thinking_process || '');
       setAskCanApply(!res.blocked);
-    } catch {
-      setAskResult('The AI assistant could not be reached. Try again.');
+    } catch (err) {
+      console.error('Ask AI failed:', err);
+      if (mine !== askSeqRef.current) return;
+      const detail = err.response?.data?.detail;
+      setAskResult(
+        err.response?.status === 422
+          ? 'That selection is too long for Ask AI (max 20,000 characters). Select a shorter passage.'
+          : typeof detail === 'string' && detail
+            ? detail
+            : 'The AI assistant could not be reached. Try again.'
+      );
       setAskCanApply(false);
     } finally {
-      setAskLoading(false);
+      if (mine === askSeqRef.current) setAskLoading(false);
     }
   };
 
@@ -1278,10 +1450,14 @@ export default function DocumentWriter({
 
   const handleCopyMarkdown = () => {
     if (!editorRef.current) return;
-    navigator.clipboard.writeText(markdownText(exportArgs()));
-    setCopied(true);
     setOpenMenu(null);
-    setTimeout(() => setCopied(false), 2000);
+    navigator.clipboard.writeText(markdownText(exportArgs())).then(
+      () => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+      },
+      () => setExportNotice('Could not copy to the clipboard.')
+    );
   };
 
   const handleDownloadMarkdown = () => {
@@ -1293,13 +1469,25 @@ export default function DocumentWriter({
   const handleExportDocx = async () => {
     if (!editorRef.current) return;
     setOpenMenu(null);
-    await exportDocx(exportArgs());
+    setExportNotice('');
+    try {
+      await exportDocx(exportArgs());
+    } catch (err) {
+      console.error('DOCX export failed:', err);
+      setExportNotice('Word export failed. Try again.');
+    }
   };
 
-  const handleExportPdf = () => {
+  const handleExportPdf = async () => {
     if (!editorRef.current) return;
     setOpenMenu(null);
-    exportPdf(exportArgs());
+    setExportNotice('');
+    try {
+      await exportPdf(exportArgs());
+    } catch (err) {
+      console.error('PDF export failed:', err);
+      setExportNotice('PDF export failed. Check your connection and try again, or export to Word.');
+    }
   };
 
   const bibliography = bibliographyEntries(citations, citationStyle);
@@ -1321,7 +1509,7 @@ export default function DocumentWriter({
       )}
 
       {/* 1. TOP BAR */}
-      <div className="bg-zinc-900 border-b border-zinc-800 px-3.5 py-2 flex items-center justify-between gap-3 select-none shrink-0 z-30">
+      <div className="bg-zinc-900 border-b border-zinc-800 px-3.5 py-2 flex items-center justify-between gap-3 select-none shrink-0 relative z-50">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="flex items-center gap-2 shrink-0">
             <div className="w-5 h-5 rounded-md bg-amber-500/10 border border-amber-500/25 flex items-center justify-center text-amber-400">
@@ -1660,6 +1848,7 @@ export default function DocumentWriter({
               aria-label="Document title"
               data-writer-title
               onChange={(e) => {
+                titleEditedRef.current = true;
                 setTitle(e.target.value);
                 triggerAutoSave(editorRef.current?.innerHTML, e.target.value, citationsRef.current);
               }}
@@ -1705,6 +1894,21 @@ export default function DocumentWriter({
           </div>
         </div>
       </div>
+
+      {/* Failures that outlive an action: another document's unsaved edits, a failed export */}
+      {(otherParked > 0 || exportNotice) && (
+        <div role="alert" className="shrink-0 flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-1.5 bg-red-950/60 border-t border-red-900/60 text-xs text-red-300">
+          {otherParked > 0 && <ParkedNotice exclude={mineKey} />}
+          {exportNotice && (
+            <span className="flex items-center gap-2">
+              {exportNotice}
+              <button type="button" onClick={() => setExportNotice('')} className="underline underline-offset-2 hover:text-red-200 cursor-pointer">
+                Dismiss
+              </button>
+            </span>
+          )}
+        </div>
+      )}
 
       {/* 4. STATUS BAR */}
       <div className="bg-zinc-900/90 border-t border-zinc-800/80 px-4 py-1.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-zinc-400 select-none shrink-0 z-10">
@@ -1759,6 +1963,8 @@ export default function DocumentWriter({
         claim={citeClaim}
         candidates={citeCandidates}
         isSearching={citeSearching}
+        searchError={citeError}
+        onRetrySearch={() => runCiteSearch(citeClaim)}
         onInsertMatch={(candidate) => insertCitation(candidate, null)}
         onInsertLibrary={(paper, pageNum) => insertCitation(paper, pageNum)}
         citations={citations}
@@ -1780,4 +1986,6 @@ export default function DocumentWriter({
       />
     </div>
   );
-}
+});
+
+export default DocumentWriter;

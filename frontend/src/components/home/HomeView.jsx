@@ -1,29 +1,30 @@
-import React from 'react';
-import { 
-  Home, 
-  MessageSquare, 
-  BookMarked, 
-  PenTool, 
-  Sparkles, 
-  Search, 
-  Settings, 
-  Sun,
-  Moon, 
-  Folder, 
-  FileText, 
-  ArrowRight, 
-  Compass, 
-  Layers, 
-  Clock, 
-  CheckCircle2,
-  ExternalLink
-} from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { MessageSquare, BookMarked, PenTool, Search, Settings, Sun, Moon } from 'lucide-react';
 import AppLogo, { BrandName } from '../common/AppLogo';
+import { listWriterDocsAPI, listFoldersAPI, DEFAULT_SERVER_MODELS } from '../../services/api';
+import HomeShowcase from './HomeShowcase';
+import HomeRecent from './HomeRecent';
+
+// Models the picker lists: server defaults plus each saved BYOK key's models (deduped by id, bedrock excluded like the picker).
+// ponytail: skips the legacy `scholarsmate_byok_keys` migration the picker does; add it if old accounts show a low count.
+const countModels = () => {
+  const ids = new Set(DEFAULT_SERVER_MODELS.map((m) => m.id));
+  try {
+    const items = JSON.parse(localStorage.getItem('scholarsmate_byok_key_items') || '[]');
+    for (const k of Array.isArray(items) ? items : []) {
+      for (const m of Array.isArray(k?.models) ? k.models : []) {
+        if (m?.id && m.provider !== 'bedrock') ids.add(m.id);
+      }
+    }
+  } catch {
+    /* corrupt storage: defaults only */
+  }
+  return ids.size;
+};
 
 export default function HomeView({
   onNavigate,
   workspaces = [],
-  standaloneChats = [],
   currentUser,
   onOpenAuth,
   onOpenSettings,
@@ -32,15 +33,36 @@ export default function HomeView({
   onToggleTheme,
   onOpenSearchModal,
   onSelectWorkspaceChat,
-  onSelectStandaloneChat,
   totalLibraryItems = 0,
 }) {
   const isAuthenticated = currentUser && !currentUser.is_guest;
   const isLight = currentTheme === 'clarity';
 
-  // Calculate high-level workspace stats
-  const totalChats = workspaces.reduce((acc, ws) => acc + (ws.chats?.length || 0), 0) + standaloneChats.length;
-  const totalPapers = workspaces.reduce((acc, ws) => acc + (ws.doc_names?.length || 0), 0);
+  const [docs, setDocs] = useState([]);
+  const [folders, setFolders] = useState([]);
+  const [doneKey, setDoneKey] = useState(null); // fetch key (user + retry) the data belongs to
+  const [docsFailed, setDocsFailed] = useState(false);
+  const [foldersFailed, setFoldersFailed] = useState(false);
+  const [nonce, setNonce] = useState(0);
+  const modelCount = countModels();
+  const fetchKey = `${currentUser?.id ?? currentUser?.email ?? 'guest'}:${nonce}`;
+  const loading = doneKey !== fetchKey;
+
+  useEffect(() => {
+    let alive = true;
+    Promise.allSettled([listWriterDocsAPI(), listFoldersAPI()]).then(([d, f]) => {
+      if (!alive) return;
+      const ok = (r) => r.status === 'fulfilled' && Array.isArray(r.value);
+      setDocs(ok(d) ? d.value : []);
+      setFolders(ok(f) ? f.value : []);
+      setDocsFailed(!ok(d));
+      setFoldersFailed(!ok(f));
+      setDoneKey(fetchKey);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [fetchKey]);
 
   return (
     <div className="h-screen w-screen bg-zinc-950 text-zinc-100 flex flex-col overflow-hidden font-sans select-text">
@@ -114,208 +136,44 @@ export default function HomeView({
         </div>
       </header>
 
-      {/* ========================================================================= */}
-      {/* MAIN HOME DASHBOARD (Scrollable) */}
-      {/* ========================================================================= */}
-      <div className="flex-1 overflow-y-auto px-6 py-8">
-        <div className="max-w-5xl mx-auto space-y-8">
-          {/* Hero Welcome Banner */}
-          <div className="relative p-6 sm:p-8 rounded-2xl bg-zinc-900 border border-zinc-800 shadow-2xl overflow-hidden">
-            <div className="absolute top-0 right-0 w-96 h-96 bg-zinc-700/5 rounded-full blur-3xl pointer-events-none" />
-            <div className="relative z-10 space-y-3">
-              <div className="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-zinc-800 border border-zinc-700 text-zinc-300 text-[11px] font-medium">
-                <Sparkles className="h-3 w-3 text-zinc-400" />
-                <span>ScholarsMate Workspace v2.0</span>
-              </div>
-              <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
-                Academic Research & Citation Engine
-              </h1>
-              <p className="text-sm text-zinc-400 max-w-2xl leading-relaxed">
-                Interrogate papers with page-exact grounded citations, organize bibliographic collections via arXiv/DOI auto-pull, and synthesize formal literature reviews with isolated workspace contexts.
-              </p>
-
-              {/* Quick Metrics Strip */}
-              <div className="pt-2 flex flex-wrap items-center gap-4 text-xs text-zinc-400">
-                <div className="flex items-center gap-1.5">
-                  <Folder className="h-3.5 w-3.5 text-zinc-400" />
-                  <span><strong>{workspaces.length}</strong> Workspaces</span>
-                </div>
-                <div className="h-3 w-px bg-zinc-800" />
-                <div className="flex items-center gap-1.5">
-                  <MessageSquare className="h-3.5 w-3.5 text-zinc-400" />
-                  <span><strong>{totalChats}</strong> Chats</span>
-                </div>
-                <div className="h-3 w-px bg-zinc-800" />
-                <div className="flex items-center gap-1.5">
-                  <FileText className="h-3.5 w-3.5 text-zinc-400" />
-                  <span><strong>{totalPapers}</strong> Workspace Papers</span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Primary Quick Launch Hub (3 Windows / Modes) */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {/* Card 1: Your Chats */}
-            <div 
-              onClick={() => onNavigate?.('chat')}
-              className="group p-5 rounded-xl bg-zinc-900 hover:bg-zinc-850 border border-zinc-800 hover:border-zinc-700 transition-all cursor-pointer flex flex-col justify-between shadow-lg hover:shadow-xl hover:-translate-y-0.5"
-            >
-              <div className="space-y-3">
-                <div className="h-10 w-10 rounded-lg bg-zinc-800 border border-zinc-700 flex items-center justify-center text-zinc-200 group-hover:bg-zinc-750 group-hover:text-white transition-colors">
-                  <MessageSquare className="h-5 w-5" />
-                </div>
-                <h2 className="text-base font-bold text-zinc-100 group-hover:text-white transition-colors">
-                  Your Chats & Canvas
-                </h2>
-                <p className="text-xs text-zinc-400 leading-relaxed">
-                  Active research threads with split-screen PDF viewing, 2 dedicated research modes (Paper Assistant & General Assistant), and page-exact citations.
-                </p>
-              </div>
-              <div className="pt-4 mt-2 border-t border-zinc-800 flex items-center justify-between text-xs text-zinc-300 font-semibold group-hover:text-white">
-                <span>Open Your Chats</span>
-                <ArrowRight className="h-3.5 w-3.5 transform group-hover:translate-x-1 transition-transform" />
-              </div>
-            </div>
-
-            {/* Card 2: Reference Library */}
-            <div 
-              onClick={() => onNavigate?.('library')}
-              className="group p-5 rounded-xl bg-zinc-900 hover:bg-zinc-850 border border-zinc-800 hover:border-zinc-700 transition-all cursor-pointer flex flex-col justify-between shadow-lg hover:shadow-xl hover:-translate-y-0.5"
-            >
-              <div className="space-y-3">
-                <div className="h-10 w-10 rounded-lg bg-zinc-800 border border-zinc-700 flex items-center justify-center text-zinc-200 group-hover:bg-zinc-750 group-hover:text-white transition-colors">
-                  <BookMarked className="h-5 w-5" />
-                </div>
-                <h2 className="text-base font-bold text-zinc-100 group-hover:text-white transition-colors">
-                  Reference Library
-                </h2>
-                <p className="text-xs text-zinc-400 leading-relaxed">
-                  Zotero-style reference manager. Auto-fetch paper metadata & PDFs via arXiv/DOI, manage collections, and export BibTeX.
-                </p>
-              </div>
-              <div className="pt-4 mt-2 border-t border-zinc-800 flex items-center justify-between text-xs text-zinc-300 font-semibold group-hover:text-white">
-                <span>Open Library</span>
-                <ArrowRight className="h-3.5 w-3.5 transform group-hover:translate-x-1 transition-transform" />
-              </div>
-            </div>
-
-            {/* Card 3: Academic Writer */}
-            <div 
-              onClick={() => onNavigate?.('writer')}
-              className="group p-5 rounded-xl bg-zinc-900 hover:bg-zinc-850 border border-zinc-800 hover:border-zinc-700 transition-all cursor-pointer flex flex-col justify-between shadow-lg hover:shadow-xl hover:-translate-y-0.5"
-            >
-              <div className="space-y-3">
-                <div className="h-10 w-10 rounded-lg bg-zinc-800 border border-zinc-700 flex items-center justify-center text-zinc-200 group-hover:bg-zinc-750 group-hover:text-white transition-colors">
-                  <PenTool className="h-5 w-5" />
-                </div>
-                <h2 className="text-base font-bold text-zinc-100 group-hover:text-white transition-colors">
-                  Academic Writer
-                </h2>
-                <p className="text-xs text-zinc-400 leading-relaxed">
-                  Draft papers side-by-side with your active chat thread. Insert live citations and export clean DOCX and PDF manuscripts.
-                </p>
-              </div>
-              <div className="pt-4 mt-2 border-t border-zinc-800 flex items-center justify-between text-xs text-zinc-300 font-semibold group-hover:text-white">
-                <span>Open Writer</span>
-                <ArrowRight className="h-3.5 w-3.5 transform group-hover:translate-x-1 transition-transform" />
-              </div>
-            </div>
-          </div>
-
-          {/* Recent Workspaces Preview */}
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-bold text-zinc-200 uppercase tracking-wider">
-                Your Workspaces
-              </h2>
-              <button
-                type="button"
-                onClick={() => onNavigate?.('chat')}
-                className="text-xs text-zinc-400 hover:text-zinc-100 transition-colors flex items-center gap-1 cursor-pointer"
-              >
-                <span>View all in Chats</span>
-                <ArrowRight className="h-3 w-3" />
+      <main className="home-page flex-1 overflow-y-auto">
+        <div className="home-wrap">
+          <section className="home-hero" aria-labelledby="home-h1">
+            <h1 id="home-h1">Read, organize and write with your sources.</h1>
+            <p>Ask papers questions, keep them in folders, and write with citations. All in one place.</p>
+            <div className="home-launch">
+              <button type="button" className="home-btn home-btn--primary" onClick={() => onNavigate?.('chat')}>
+                <MessageSquare className="h-4 w-4" aria-hidden="true" /> Open Chat
+              </button>
+              <button type="button" className="home-btn" onClick={() => onNavigate?.('library')}>
+                <BookMarked className="h-4 w-4" aria-hidden="true" /> Open Library
+              </button>
+              <button type="button" className="home-btn" onClick={() => onNavigate?.('writer')}>
+                <PenTool className="h-4 w-4" aria-hidden="true" /> Open Writer
               </button>
             </div>
+          </section>
 
-            {workspaces.length > 0 ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {workspaces.map((ws) => (
-                  <div
-                    key={ws.id}
-                    onClick={() => {
-                      if (ws.chats && ws.chats.length > 0) {
-                        onSelectWorkspaceChat?.(ws.id, ws.chats[0].id);
-                      }
-                      onNavigate?.('chat');
-                    }}
-                    className="p-3.5 rounded-lg bg-zinc-900/50 hover:bg-zinc-850/80 border border-zinc-800/80 hover:border-zinc-700/80 transition-all cursor-pointer group flex flex-col justify-between"
-                  >
-                    <div className="space-y-1.5">
-                      <div className="flex items-center gap-2">
-                        <Folder className="h-4 w-4 text-zinc-400 shrink-0" />
-                        <span className="font-semibold text-xs text-zinc-200 group-hover:text-white truncate">
-                          {ws.name}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-zinc-500">
-                        {ws.doc_names?.length || 0} papers • {ws.chats?.length || 0} / 3 chats
-                      </p>
-                    </div>
+          <ul className="home-metrics" aria-label="Your workspace in numbers">
+            <li><strong>{totalLibraryItems}</strong><span>Indexed papers</span></li>
+            <li><strong aria-busy={loading}>{loading ? '…' : docsFailed ? '-' : docs.length}</strong><span>Documents</span></li>
+            <li><strong>{modelCount}</strong><span>Models available</span></li>
+          </ul>
 
-                    <div className="pt-2 mt-2 border-t border-zinc-850 flex items-center justify-between text-[11px] text-zinc-400">
-                      <span className="truncate">
-                        {ws.chats?.[0]?.title || 'New Workspace'}
-                      </span>
-                      <ArrowRight className="h-3 w-3 opacity-0 group-hover:opacity-100 transition-opacity text-zinc-300" />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="p-6 rounded-lg bg-zinc-900/30 border border-dashed border-zinc-800 text-center space-y-2">
-                <Folder className="h-8 w-8 text-zinc-600 mx-auto" />
-                <p className="text-xs text-zinc-400">No workspaces created yet.</p>
-                <button
-                  type="button"
-                  onClick={() => onNavigate?.('chat')}
-                  className="px-3 py-1 bg-zinc-100 hover:bg-white text-zinc-950 font-bold rounded text-xs transition-colors cursor-pointer"
-                >
-                  Create Your First Workspace in Chats
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* Placeholder Section: Dashboard Metrics & Coming Soon */}
-          <div className="p-5 rounded-xl bg-zinc-900/30 border border-zinc-800/60 space-y-3">
-            <div className="flex items-center gap-2">
-              <Compass className="h-4 w-4 text-zinc-500" />
-              <h2 className="text-xs font-bold text-zinc-300 uppercase tracking-wider">
-                Home Dashboard (Coming Soon)
-              </h2>
-            </div>
-            <p className="text-xs text-zinc-400 leading-relaxed">
-              This space will soon host your daily research feed, personalized arXiv literature alerts, paper reading progress trackers, and collaborative peer-review annotations.
-            </p>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 text-xs text-zinc-500">
-              <div className="flex items-center gap-2 p-2.5 rounded bg-zinc-950 border border-zinc-850">
-                <CheckCircle2 className="h-3.5 w-3.5 text-zinc-600" />
-                <span>arXiv Daily Recommendation Feed</span>
-              </div>
-              <div className="flex items-center gap-2 p-2.5 rounded bg-zinc-950 border border-zinc-850">
-                <CheckCircle2 className="h-3.5 w-3.5 text-zinc-600" />
-                <span>Citation Network & Co-authorship Graphs</span>
-              </div>
-              <div className="flex items-center gap-2 p-2.5 rounded bg-zinc-950 border border-zinc-850">
-                <CheckCircle2 className="h-3.5 w-3.5 text-zinc-600" />
-                <span>Reading Progress & Key Annotations</span>
-              </div>
-            </div>
-          </div>
+          <HomeShowcase />
+          <HomeRecent
+            workspaces={workspaces}
+            docs={docs}
+            folders={folders}
+            loading={loading}
+            docsFailed={docsFailed}
+            foldersFailed={foldersFailed}
+            onRetry={() => setNonce((n) => n + 1)}
+            onNavigate={onNavigate}
+            onSelectWorkspaceChat={onSelectWorkspaceChat}
+          />
         </div>
-      </div>
+      </main>
     </div>
   );
 }

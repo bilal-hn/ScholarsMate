@@ -60,6 +60,8 @@ export default function LibraryInspector({
   // Folder chips (organisation only; unlike workspaces they never scope chat)
   const [isAddFolderOpen, setIsAddFolderOpen] = useState(false);
   const addFolderMenuRef = useRef(null);
+  const addFolderTriggerRef = useRef(null);
+  const addFolderPanelRef = useRef(null);
   const docFolders = foldersOfItem(folders, document?.id);
 
   useEffect(() => {
@@ -73,6 +75,15 @@ export default function LibraryInspector({
     }
     return () => window.removeEventListener('mousedown', handleOutsideClick);
   }, [isAddFolderOpen]);
+
+  // Move focus into the popover on open (first folder button); Escape/pick return it to the trigger.
+  useEffect(() => {
+    if (isAddFolderOpen) addFolderPanelRef.current?.querySelector('button')?.focus();
+  }, [isAddFolderOpen]);
+  const closeAddFolder = () => {
+    setIsAddFolderOpen(false);
+    addFolderTriggerRef.current?.focus();
+  };
 
   
   // Editable form state
@@ -689,7 +700,7 @@ export default function LibraryInspector({
                 <span className="w-18 text-right text-zinc-400 font-medium select-none shrink-0 text-[11px] pt-0.5">
                   Folders
                 </span>
-                <div className="flex-1 min-w-0 flex flex-wrap items-center gap-1" aria-label="Folders">
+                <div className="flex-1 min-w-0 flex flex-wrap items-center gap-1" role="group" aria-label="Folders">
                   {docFolders.length > 0 ? (
                     docFolders.map((f) => (
                       <span
@@ -701,7 +712,7 @@ export default function LibraryInspector({
                         <button
                           type="button"
                           onClick={() => onRemoveFromFolder?.(f.id, document.id)}
-                          className="text-zinc-500 hover:text-zinc-300 p-0.5 rounded cursor-pointer transition-colors shrink-0"
+                          className="inline-flex items-center justify-center min-h-[24px] min-w-[24px] -my-1 text-zinc-500 hover:text-zinc-300 rounded cursor-pointer transition-colors shrink-0"
                           aria-label={`Remove from folder ${f.name}`}
                           title={`Remove from folder ${f.name}`}
                         >
@@ -713,8 +724,18 @@ export default function LibraryInspector({
                     <span className="text-zinc-500 italic text-[11px]">Not in a folder</span>
                   )}
 
-                  <div className="relative inline-block" ref={addFolderMenuRef}>
+                  <div
+                    className="relative inline-block"
+                    ref={addFolderMenuRef}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape' && isAddFolderOpen) {
+                        e.stopPropagation();
+                        closeAddFolder();
+                      }
+                    }}
+                  >
                     <button
+                      ref={addFolderTriggerRef}
                       type="button"
                       onClick={() => setIsAddFolderOpen(!isAddFolderOpen)}
                       aria-haspopup="true"
@@ -727,20 +748,15 @@ export default function LibraryInspector({
                     </button>
                     {isAddFolderOpen && (
                       <div
+                        ref={addFolderPanelRef}
                         className="absolute right-0 mt-1 w-52 bg-zinc-900 border border-zinc-750 rounded shadow-2xl py-1 z-30 max-h-48 overflow-y-auto"
-                        onKeyDown={(e) => {
-                          if (e.key === 'Escape') {
-                            e.stopPropagation();
-                            setIsAddFolderOpen(false);
-                          }
-                        }}
                       >
                         <FolderPickerList
                           folders={folders}
                           emptyText={foldersEmptyText}
                           excludeIds={docFolders.map((f) => f.id)}
                           onPick={(folderId) => {
-                            setIsAddFolderOpen(false);
+                            closeAddFolder();
                             onAddToFolder(folderId, [document.id]);
                           }}
                         />

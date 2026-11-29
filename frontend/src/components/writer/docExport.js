@@ -18,7 +18,7 @@ import {
   ShadingType,
   LineRuleType,
 } from 'docx';
-import { bibliographyEntries, partsToHtml } from '../../utils/citationFormat';
+import { bibliographyEntries, partsToHtml, escapeHtml } from '../../utils/citationFormat';
 
 export const PAGE_SIZES = {
   letter: { label: 'Letter', w: 816, h: 1056, twipW: 12240, twipH: 15840, pdf: 'letter' },
@@ -33,7 +33,7 @@ const download = (blob, filename) => {
   link.href = url;
   link.download = filename;
   link.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000); // some browsers cancel the download if revoked at once
 };
 
 // ---------------------------------------------------------------------------------------
@@ -376,8 +376,6 @@ export async function exportDocx({ html, title, citations, style, pageSize }) {
 // PDF
 // ---------------------------------------------------------------------------------------
 
-const escapeHtml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-
 export function exportPdf({ html, title, citations, style, pageSize, fontFamily }) {
   return import('html2pdf.js')
     .then((mod) => {
@@ -387,7 +385,10 @@ export function exportPdf({ html, title, citations, style, pageSize, fontFamily 
       element.style.fontFamily = fontFamily;
       element.style.color = '#111827';
       element.style.backgroundColor = '#ffffff';
-      element.innerHTML = `<h1 style="font-size: 26px; font-weight: bold; margin-bottom: 20px; font-family: serif;">${escapeHtml(title)}</h1>${html}`;
+      element.innerHTML = `<h1 style="font-size: 26px; font-weight: bold; margin-bottom: 20px; font-family: serif;">${escapeHtml(title)}</h1><div class="academic-editor">${html}</div>`;
+      // html2pdf renders a clone of `element` inside the live document, so the app's stylesheet applies. The
+      // .academic-editor wrapper above carries the on-canvas heading, table and Title/Subtitle styles
+      // (Tailwind's reset would otherwise flatten h1-h3 and drop table borders).
 
       const entries = bibliographyEntries(citations, style);
       if (entries.length > 0) {
@@ -410,6 +411,6 @@ export function exportPdf({ html, title, citations, style, pageSize, fontFamily 
         })
         .from(element)
         .save();
-    })
-    .catch(() => window.print());
+    });
+  // No window.print() fallback: it would print the whole app page. The caller shows the failure.
 }

@@ -72,8 +72,6 @@ export function parseAuthorList(rawInput) {
   return { authors: out, etAl };
 }
 
-export const parseAuthors = (raw) => parseAuthorList(raw).authors;
-
 const initials = (given) =>
   given
     .replace(/\./g, ' ')
@@ -239,8 +237,8 @@ export function bibliographyParts(c, style = DEFAULT_CITATION_STYLE) {
 
 export const partsToText = (parts) => parts.map((p) => p.t).join('');
 
-const escapeHtml = (s) =>
-  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+export const escapeHtml = (s) =>
+  String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 export const partsToHtml = (parts) =>
   parts.map((p) => (p.i ? `<em>${escapeHtml(p.t)}</em>` : escapeHtml(p.t))).join('');
@@ -275,7 +273,7 @@ export function bibliographyEntries(citations = [], style = DEFAULT_CITATION_STY
     list.sort((a, b) => a.c._order - b.c._order);
   } else {
     const sortKey = ({ c }) => {
-      const a = parseAuthors(c.authors)[0];
+      const a = parseAuthorList(c.authors).authors[0];
       return `${(a ? a.family : titleOf(c)).toLowerCase()}|${yearOf(c)}`;
     };
     list.sort((a, b) => sortKey(a).localeCompare(sortKey(b)));

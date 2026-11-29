@@ -126,6 +126,7 @@ from backend.embeddings.vector_store import store_chunks, get_or_create_collecti
 from backend.rag.retriever import build_context_block
 from backend.rag.generator import generate_answer, _execute_completion_with_fallback
 from backend.guardrails import GuardrailPipeline, RailAction, redact_secrets
+from backend.guardrails.input_rails import check_input_rails
 from backend.rag.literature_review import generate_literature_review
 from backend.rag.runtime import normalize_litellm_model_id, extract_reasoning_and_content
 from backend.rag.brain import build_brain_context, consolidate_batch_memories_async
@@ -891,7 +892,9 @@ async def query_rag(
                 # Persist any newly attached papers to existing session
                 if target_documents:
                     existing_docs = list(current_session.doc_names or [])
-                    merged_docs = list(dict.fromkeys(existing_docs + target_documents))
+                    # Only the caller's own documents are persisted into the session.
+                    owned_now = await crud.get_owned_doc_names(db, current_user.id)
+                    merged_docs = list(dict.fromkeys(existing_docs + [d for d in target_documents if d in owned_now]))
                     if merged_docs != existing_docs:
                         current_session.doc_names = merged_docs
                         await db.commit()
@@ -999,18 +1002,28 @@ async def query_rag(
         if getattr(request, "attached_images", None):
             user_meta = {"attached_images": request.attached_images}
         if regen_bot_msg:
+            # The LLM call can take a while. Re-check at write time that the pair is still the last one
+            # and its answer is unchanged (a concurrent regenerate rewrites the text, even once the
+            # capped variants list stops growing); otherwise write nothing.
+            last_ids, fresh = await crud.last_pair_state(db, session_id)
+            fresh_meta = fresh.get("meta") or {}
+            if (set(last_ids) != {regen_user_msg.id, regen_bot_msg.id}
+                    or fresh.get("text") != regen_bot_msg.text
+                    or (fresh_meta.get("variants") or []) != ((regen_bot_msg.meta or {}).get("variants") or [])):
+                raise HTTPException(status_code=409, detail="This conversation changed while the answer was generating. Please try again.")
             # Try again / Edit: keep the old answer as a variant, update both rows in place.
-            old = regen_bot_msg
-            variants = (list((old.meta or {}).get("variants") or []) + [{
-                "text": old.text,
-                "sources_used": old.sources_used,
-                "model_name": old.model_name,
-                "mode_applied": old.mode_applied,
-                "feedback": (old.meta or {}).get("feedback"),
+            # Built from the fresh row, so a feedback PATCH that landed during the LLM call is kept.
+            variants = (list(fresh_meta.get("variants") or []) + [{
+                "text": fresh["text"],
+                "sources_used": fresh["sources_used"],
+                "model_name": fresh["model_name"],
+                "mode_applied": fresh["mode_applied"],
+                "feedback": fresh_meta.get("feedback"),
             }])[-5:]
             # One commit for both rows: the bot update below flushes the user row too.
             regen_user_msg.text = request.query
             regen_user_msg.mode_applied = applied_mode
+            regen_user_msg.meta = user_meta  # new dict (or None): an Edit may change the attached images
             bot_msg = await crud.update_message(
                 db,
                 regen_bot_msg,
@@ -2254,10 +2267,13 @@ async def create_writer_doc_endpoint(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
-    doc = await crud.create_writer_doc(
-        db, user_id=current_user.id, title=req.title,
-        content_html=req.content_html, citations_data=req.citations_data,
-    )
+    try:
+        doc = await crud.create_writer_doc(
+            db, user_id=current_user.id, title=req.title,
+            content_html=req.content_html, citations_data=req.citations_data,
+        )
+    except crud.WriterDocLimit as e:
+        raise HTTPException(status_code=409, detail=str(e))
     return _writer_doc_response(doc)
 
 
@@ -2421,20 +2437,21 @@ async def editor_ask_ai(
     if not selection or not instruction:
         raise HTTPException(status_code=400, detail="Selection and instruction must not be empty.")
 
-    # Tier 1 input rails: the instruction and the selected text are both user-controlled.
+    # Tier 1 input rails on the instruction.
     # A block returns the rail's refusal text as the answer, as generate_answer does.
     instruction_guard = GuardrailPipeline.run_input_rails(instruction)
-    selection_guard = GuardrailPipeline.run_input_rails(selection, max_chars=20000)
-    for guard in (instruction_guard, selection_guard):
-        if guard.action == RailAction.BLOCK:
-            return EditorAskAIResponse(
-                selection=selection,
-                instruction=instruction,
-                result=guard.sanitized_text,
-                thinking_process=None,
-                sources_used=[],
-                blocked=True,
-            )
+    # The selection is the user's own document text, not an instruction: redact and length-check it,
+    # but never block it on the injection check (papers about prompt injection are in scope).
+    selection_guard = check_input_rails(selection, max_chars=20000, check_injection=False)
+    if instruction_guard.action == RailAction.BLOCK:
+        return EditorAskAIResponse(
+            selection=selection,
+            instruction=instruction,
+            result=instruction_guard.sanitized_text,
+            thinking_process=None,
+            sources_used=[],
+            blocked=True,
+        )
     selection = selection_guard.sanitized_text
     instruction = instruction_guard.sanitized_text
 

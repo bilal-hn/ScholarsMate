@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef, forwardRef } from 'react';
 import DocumentWriter from './DocumentWriter';
 import { listWriterDocsAPI, getGuestId } from '../../services/api';
 
@@ -21,7 +21,7 @@ const choiceKey = (sessionId) => {
  * (the default) or any of the user's standalone documents. DocumentWriter is keyed by source,
  * so switching flushes the pending save and loads the other document.
  */
-export default function ChatWriterPanel({ sessionId, ...writerProps }) {
+const ChatWriterPanel = forwardRef(function ChatWriterPanel({ sessionId, ...writerProps }, ref) {
   const [docId, setDocId] = useState(() => {
     const key = choiceKey(sessionId);
     return (key && chosenBySession.get(key)) || null;
@@ -35,19 +35,31 @@ export default function ChatWriterPanel({ sessionId, ...writerProps }) {
       .then((list) => {
         if (alive) setDocs(Array.isArray(list) ? list : []);
       })
-      .catch(() => {
-        /* the switcher still offers this chat's draft */
+      .catch((err) => {
+        // The switcher still offers this chat's draft.
+        console.warn('Could not list documents for the writer switcher:', err);
       });
     return () => {
       alive = false;
     };
   }, [listNonce]);
 
+  // Arrow keys and type-ahead letters on a closed <select> fire `change` for every option they pass.
+  // Opening a document flushes a save and loads another, so a keyboard change only picks; Enter or "Open"
+  // commits. Only Enter, Tab and Escape are not browsing.
+  const [picked, setPicked] = useState(null);
+  const arrowRef = useRef(false);
+  const current = docId || 'session';
+  const shown = picked ?? current;
+
   const choose = (value) => {
+    setPicked(null);
     const next = value === 'session' ? null : value;
     const key = choiceKey(sessionId);
     if (key) chosenBySession.set(key, next);
     setDocId(next);
+    // The Open button unmounts with this switch; keep keyboard users on the control they were using.
+    document.getElementById('writer-source')?.focus();
   };
 
   // Stable: DocumentWriter lists it as an autosave dependency.
@@ -64,8 +76,18 @@ export default function ChatWriterPanel({ sessionId, ...writerProps }) {
         <label htmlFor="writer-source" className="text-zinc-400 shrink-0">Editing</label>
         <select
           id="writer-source"
-          value={docId || 'session'}
-          onChange={(e) => choose(e.target.value)}
+          value={shown}
+          onChange={(e) => {
+            if (arrowRef.current) setPicked(e.target.value);
+            else choose(e.target.value);
+          }}
+          onKeyDown={(e) => {
+            arrowRef.current = !/^(Enter|Tab|Escape)$/.test(e.key);
+            if (e.key === 'Enter' && shown !== current) choose(shown);
+          }}
+          onKeyUp={() => {
+            arrowRef.current = false;
+          }}
           onFocus={() => setListNonce((n) => n + 1)}
           aria-label="Document source"
           className="min-w-0 flex-1 max-w-xs bg-zinc-950 border border-zinc-700 rounded-md px-2 py-1 text-xs text-zinc-100 focus:outline-none focus:border-amber-500/70 cursor-pointer"
@@ -80,9 +102,23 @@ export default function ChatWriterPanel({ sessionId, ...writerProps }) {
           )}
           {docId && !docs.some((d) => d.id === docId) && <option value={docId}>Selected document</option>}
         </select>
+        {shown !== current && (
+          <button
+            type="button"
+            onClick={() => choose(shown)}
+            className="shrink-0 px-2 py-1 rounded-md text-xs font-medium bg-amber-500/10 text-amber-400 border border-amber-500/30 hover:bg-amber-500/20 cursor-pointer"
+          >
+            Open
+          </button>
+        )}
+        {/* Announces which document is now open after a switch. */}
+        <span role="status" className="sr-only">
+          {docId ? `Editing ${docs.find((d) => d.id === docId)?.title || 'document'}` : "Editing this chat's draft"}
+        </span>
       </div>
       <div className="flex-1 min-h-0 flex flex-col">
         <DocumentWriter
+          ref={ref}
           key={`${source.type}:${source.id}`}
           source={source}
           onSaved={docId ? handleSaved : undefined}
@@ -91,4 +127,6 @@ export default function ChatWriterPanel({ sessionId, ...writerProps }) {
       </div>
     </div>
   );
-}
+});
+
+export default ChatWriterPanel;

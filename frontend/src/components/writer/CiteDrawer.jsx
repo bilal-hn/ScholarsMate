@@ -23,6 +23,8 @@ export default function CiteDrawer({
   claim,
   candidates,
   isSearching,
+  searchError,
+  onRetrySearch,
   onInsertMatch,
   onInsertLibrary,
   citations,
@@ -38,10 +40,20 @@ export default function CiteDrawer({
 
   if (!isOpen) return null;
 
+  // WAI-ARIA tabs: Left/Right/Home/End move to a tab and select it; only the selected tab is in the Tab order.
+  const onTabKeyDown = (e) => {
+    const i = TABS.findIndex((t) => t.id === tab);
+    const next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: TABS.length - 1 }[e.key];
+    if (next === undefined) return;
+    e.preventDefault();
+    const target = TABS[(next + TABS.length) % TABS.length].id;
+    onTabChange(target);
+    requestAnimationFrame(() => document.getElementById(`cite-tab-${target}`)?.focus());
+  };
+
   return (
     <div
       role="dialog"
-      aria-modal="true"
       aria-label="Cite"
       onKeyDown={(e) => {
         if (e.key === 'Escape') {
@@ -87,7 +99,7 @@ export default function CiteDrawer({
         </select>
       </div>
 
-      <div role="tablist" aria-label="Citation source" className="flex border-b border-zinc-800 shrink-0">
+      <div role="tablist" aria-label="Citation source" onKeyDown={onTabKeyDown} className="flex border-b border-zinc-800 shrink-0">
         {TABS.map((t) => (
           <button
             key={t.id}
@@ -96,7 +108,8 @@ export default function CiteDrawer({
             id={`cite-tab-${t.id}`}
             ref={tab === t.id ? activeTabRef : null}
             aria-selected={tab === t.id}
-            aria-controls={`cite-panel-${t.id}`}
+            aria-controls={tab === t.id ? `cite-panel-${t.id}` : undefined}
+            tabIndex={tab === t.id ? 0 : -1}
             onClick={() => onTabChange(t.id)}
             className={`flex-1 px-3 py-2 text-xs font-medium border-b-2 transition-colors cursor-pointer ${
               tab === t.id
@@ -128,6 +141,8 @@ export default function CiteDrawer({
             query={claim}
             candidates={candidates}
             isLoading={isSearching}
+            error={searchError}
+            onRetry={onRetrySearch}
             onInsertCitation={onInsertMatch}
             onOpenPdfViewer={onOpenPdfViewer}
           />

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import 'katex/dist/katex.min.css';
 import DocumentSidebar from './components/document/DocumentSidebar';
 import ChatInterface from './components/chat/ChatInterface';
@@ -16,6 +16,8 @@ import ErrorBoundary from './components/common/ErrorBoundary';
 import ProfileSettingsModal from './components/layout/ProfileSettingsModal';
 import LibraryView from './components/library/LibraryView';
 import WriterHome from './components/writer/WriterHome';
+import { ParkedToast } from './components/writer/ParkedNotice';
+import { saveQueue, sourceKeyOf } from './components/writer/saveQueue';
 import HomeView from './components/home/HomeView';
 import { 
   getDocuments, 
@@ -38,7 +40,7 @@ import { getSavedTheme, saveTheme, toggleTheme } from './theme/constants';
 import AnimatedThemeCanvas from './components/theme/AnimatedThemeCanvas';
 import { AlertCircle, RefreshCw, ChevronLeft } from 'lucide-react';
 
-export default function App() {
+function AppInner() {
   const [documents, setDocuments] = useState([]);
   const [selectedDocs, setSelectedDocs] = useState([]);
   const [backendStatus, setBackendStatus] = useState('checking');
@@ -175,6 +177,8 @@ return () => window.removeEventListener('keydown', handleKeyDown);
 
   // Assisted Academic Document Writer State (FR-13)
   const [isWriterOpen, setIsWriterOpen] = useState(false);
+  const writerPanelRef = useRef(null); // the split-panel writer; chat answers are inserted through it
+  const handleInsertIntoDraft = useCallback((text) => Boolean(writerPanelRef.current?.insertText(text)), []);
   const [isWriterFullscreen, setIsWriterFullscreen] = useState(false);
   const [isLibraryPanelOpen, setIsLibraryPanelOpen] = useState(false); // chat split-panel library
   const [openedWriterSessions, setOpenedWriterSessions] = useState(() => new Set());
@@ -385,13 +389,13 @@ return () => window.removeEventListener('keydown', handleKeyDown);
       // Persist membership (the upload endpoint has no workspace id), then take the server's list.
       try {
         const res = await assignWorkspaceDocumentsAPI(activeWorkspaceId, [], namesArray);
-        if (res?.success) {
-          setWorkspaces((prev) =>
-            prev.map((ws) => (ws.id === activeWorkspaceId ? { ...ws, doc_names: res.doc_names || [] } : ws))
-          );
-        }
+        if (res?.success !== true) throw new Error('assign returned success:false');
+        setWorkspaces((prev) =>
+          prev.map((ws) => (ws.id === activeWorkspaceId ? { ...ws, doc_names: res.doc_names || [] } : ws))
+        );
       } catch (err) {
         console.error('Failed to add uploaded paper to the workspace:', err);
+        alert(err.response?.data?.detail || 'The paper was uploaded but could not be added to this workspace. Add it from the Library.');
       }
     }
   };
@@ -504,6 +508,7 @@ return () => window.removeEventListener('keydown', handleKeyDown);
     if (!window.confirm('Delete this chat thread?')) return;
     try {
       await deleteChatSession(sessionId);
+      saveQueue.discard(sourceKeyOf('session', sessionId)); // floor = current seq: queued older saves are dropped, and a reused id (SQLite) still saves
       if (workspaceId) {
         setWorkspaces((prev) =>
           prev.map((w) => {
@@ -1108,6 +1113,7 @@ return (
               onDeleteChat={handleDeleteCurrentChat}
               onOpenLitReview={handleToggleLitReview}
               onOpenMonograph={handleOpenMonograph}
+              onInsertIntoDraft={isWriterOpen ? handleInsertIntoDraft : undefined}
             />
           </div>
 
@@ -1139,6 +1145,7 @@ return (
 
               <ErrorBoundary title="Could not display Document Writer">
                 <ChatWriterPanel
+                  ref={writerPanelRef}
                   key={activeSessionId || 'global-writer'}
                   sessionId={activeSessionId}
                   documents={scopedDocuments}
@@ -1260,5 +1267,15 @@ return (
         onSuccess={handleAuthChange}
       />
     </div>
+  );
+}
+
+// The unsaved-writer notice lives outside AppInner so every view (chat, library, home, writer) shows it.
+export default function App() {
+  return (
+    <>
+      <AppInner />
+      <ParkedToast />
+    </>
   );
 }

@@ -12,6 +12,7 @@ import {
   Clock,
   Cpu,
   Copy,
+  FilePlus2,
   Check,
   Layers,
   Sparkles,
@@ -31,8 +32,11 @@ import {
 } from 'lucide-react';
 import { exportLiteratureReviewPdfAPI, exportLiteratureReviewZipAPI, setMessageFeedback } from '../../services/api';
 
+// True when focus fell to the page (its control unmounted), not when the user moved it elsewhere.
+const focusIsLost = () => !document.activeElement || document.activeElement === document.body;
+
 const ACTION_BTN =
-  'flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200 transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-zinc-500';
+  'flex items-center justify-center gap-1 min-h-[24px] min-w-[24px] px-1.5 py-0.5 rounded hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200 transition-colors cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-zinc-500';
 
 const FEEDBACK_REASONS = [
   { id: 'hallucinated_citation', label: 'Made-up citation' },
@@ -333,11 +337,13 @@ function ChatMessage({
   onSelectCitation,
   onOpenMonograph,
   onDownloadMonograph,
+  onInsertIntoDraft, // undefined while the writer panel is closed: hides the action
 }) {
   const [showThinking, setShowThinking] = useState(false);
   const [showSources, setShowSources] = useState(false);
   const [copied, setCopied] = useState(false);
   const [copiedMd, setCopiedMd] = useState(false);
+  const [inserted, setInserted] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [draft, setDraft] = useState('');
@@ -346,6 +352,18 @@ function ChatMessage({
   const messageBodyRef = useRef(null);
   const menuRef = useRef(null);
   const menuTriggerRef = useRef(null);
+  const editBtnRef = useRef(null);
+  const reasonsRef = useRef(null);
+  const focusReasonsRef = useRef(false); // set by the thumbs-down click so focus follows the new chip group
+  const wasEditingRef = useRef(false);
+  const fbInflightRef = useRef(0); // thumbs requests in flight
+  const fbSeqRef = useRef(0); // id of the latest thumbs request
+  const fbConfirmedRef = useRef(null); // last value known saved, the rollback target
+  const fbConfirmedSeqRef = useRef(0); // request that produced fbConfirmedRef
+  // Focus to restore once the control is back: Edit and Try again unmount while a request is loading.
+  // ponytail: if the request never brings the control back, the restore waits for the next time it appears.
+  const restoreEditFocusRef = useRef(false);
+  const restoreRetryFocusRef = useRef(false);
 
   // The inline editor only exists while editing is possible (it is withdrawn once a request starts).
   if (isEditing && !onEdit) setIsEditing(false);
@@ -398,14 +416,49 @@ function ChatMessage({
   const canRate = Boolean(rawMessage.persisted && rawMessage.id) && !rawMessage.isError && isLatestVariant;
   const canRetry = isLast && onRegenerate && (rawMessage.persisted || rawMessage.isError);
   const sendFeedback = async (rating, reason = null) => {
-    const previous = feedback;
-    setFbState({ ref: rawMessage.meta, value: rating ? { rating, reason } : null });
+    // Roll back to the last value that saved (the value before the burst until one does), and only if this
+    // is still the latest click.
+    if (fbInflightRef.current === 0) fbConfirmedRef.current = feedback;
+    fbInflightRef.current += 1;
+    const seq = ++fbSeqRef.current;
+    const value = rating ? { rating, reason } : null;
+    setFbState({ ref: rawMessage.meta, value });
     try {
       await setMessageFeedback(rawMessage.id, rating, reason);
-    } catch {
-      setFbState({ ref: rawMessage.meta, value: previous });
+      if (seq > fbConfirmedSeqRef.current) {
+        fbConfirmedSeqRef.current = seq;
+        fbConfirmedRef.current = value;
+      }
+    } catch (err) {
+      console.warn('Could not save feedback:', err);
+      if (seq === fbSeqRef.current) setFbState({ ref: rawMessage.meta, value: fbConfirmedRef.current });
+    } finally {
+      fbInflightRef.current -= 1;
     }
   };
+
+  // Keyboard focus: return to Edit when the editor closes; move into the reason chips after a thumbs-down.
+  useEffect(() => {
+    if (wasEditingRef.current && !isEditing) restoreEditFocusRef.current = true;
+    wasEditingRef.current = isEditing;
+    // After Save the Edit button is gone until the answer arrives; focus it when it comes back.
+    if (restoreEditFocusRef.current && editBtnRef.current) {
+      restoreEditFocusRef.current = false;
+      if (focusIsLost()) editBtnRef.current.focus(); // never steal focus from the input/writer the user moved to
+    }
+  }, [isEditing, onEdit]);
+  useEffect(() => {
+    if (restoreRetryFocusRef.current && menuTriggerRef.current) {
+      restoreRetryFocusRef.current = false;
+      if (focusIsLost()) menuTriggerRef.current.focus();
+    }
+  }, [canRetry]);
+  useEffect(() => {
+    if (focusReasonsRef.current && feedback?.rating === 'down') {
+      focusReasonsRef.current = false;
+      reasonsRef.current?.querySelector('button')?.focus();
+    }
+  }, [feedback?.rating]);
 
   const handleCopyMarkdown = async () => {
     try {
@@ -415,6 +468,12 @@ function ChatMessage({
     } catch {
       // clipboard blocked: nothing useful to do
     }
+  };
+
+  const handleInsert = () => {
+    if (!onInsertIntoDraft?.(message.text || '')) return;
+    setInserted(true);
+    setTimeout(() => setInserted(false), 2000);
   };
 
   const isBot = message.sender === 'bot';
@@ -932,7 +991,7 @@ function ChatMessage({
                     >
                       <ChevronLeft className="h-3 w-3" />
                     </button>
-                    <span aria-live="polite" className="text-[10px] tabular-nums">
+                    <span aria-live="polite" className="text-[11px] tabular-nums">
                       {variantIdx + 1}/{variantCount}
                     </span>
                     <button
@@ -964,7 +1023,7 @@ function ChatMessage({
                       title="Generate this answer again"
                     >
                       <RefreshCw className="h-3 w-3" />
-                      <span className="text-[9.5px]">Try again</span>
+                      <span className="text-[11px]">Try again</span>
                     </button>
                     {menuOpen && (
                       <div
@@ -983,6 +1042,8 @@ function ChatMessage({
                             type="button"
                             onClick={() => {
                               setMenuOpen(false);
+                              menuTriggerRef.current?.focus();
+                              restoreRetryFocusRef.current = true; // the trigger unmounts while the answer loads
                               onRegenerate(item.kind);
                             }}
                             className="w-full text-left px-2 py-1 rounded text-[11px] text-zinc-300 hover:bg-zinc-800 hover:text-zinc-100 cursor-pointer outline-none focus-visible:bg-zinc-800"
@@ -1007,13 +1068,35 @@ function ChatMessage({
                     </button>
                     <button
                       type="button"
-                      onClick={() => sendFeedback(feedback?.rating === 'down' ? null : 'down')}
+                      onClick={() => {
+                        focusReasonsRef.current = feedback?.rating !== 'down';
+                        sendFeedback(feedback?.rating === 'down' ? null : 'down');
+                      }}
                       aria-label="Bad response"
                       aria-pressed={feedback?.rating === 'down'}
                       className={`${ACTION_BTN} ${feedback?.rating === 'down' ? 'text-amber-400' : ''}`}
                     >
                       <ThumbsDown className="h-3 w-3" />
                     </button>
+                  </>
+                )}
+                {onInsertIntoDraft && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleInsert}
+                      aria-label="Insert into draft"
+                      className={ACTION_BTN}
+                      title="Insert this answer into the open draft"
+                    >
+                      {inserted ? (
+                        <Check className="h-3 w-3 text-emerald-400" />
+                      ) : (
+                        <FilePlus2 className="h-3 w-3" />
+                      )}
+                      <span className={`text-[11px] ${inserted ? 'text-emerald-400' : ''}`}>{inserted ? 'Inserted' : 'Insert'}</span>
+                    </button>
+                    <span className="sr-only" role="status" aria-live="polite">{inserted ? 'Inserted into draft' : ''}</span>
                   </>
                 )}
                 <button
@@ -1028,7 +1111,7 @@ function ChatMessage({
                   ) : (
                     <FileCode className="h-3 w-3" />
                   )}
-                  <span className={`text-[9.5px] ${copiedMd ? 'text-emerald-400' : ''}`}>Markdown</span>
+                  <span className={`text-[11px] ${copiedMd ? 'text-emerald-400' : ''}`}>Markdown</span>
                 </button>
                 <span className="sr-only" role="status" aria-live="polite">
                   {copiedMd ? 'Markdown copied to clipboard' : ''}
@@ -1042,12 +1125,12 @@ function ChatMessage({
                   {copied ? (
                     <>
                       <Check className="h-3 w-3 text-emerald-400" />
-                      <span className="text-emerald-400 text-[9.5px]">Copied</span>
+                      <span className="text-emerald-400 text-[11px]">Copied</span>
                     </>
                   ) : (
                     <>
                       <Copy className="h-3 w-3" />
-                      <span className="text-[9.5px]">Copy</span>
+                      <span className="text-[11px]">Copy</span>
                     </>
                   )}
                 </button>
@@ -1056,7 +1139,7 @@ function ChatMessage({
 
             {/* Optional reason after a thumbs-down */}
             {canRate && feedback?.rating === 'down' && (
-              <div className="flex items-center gap-1.5 flex-wrap pt-2 text-[10.5px] text-zinc-500 font-sans" role="group" aria-label="What went wrong?">
+              <div ref={reasonsRef} className="flex items-center gap-1.5 flex-wrap pt-2 text-[11px] text-zinc-400 font-sans" role="group" aria-label="What went wrong?">
                 <span>What went wrong?</span>
                 {FEEDBACK_REASONS.map((r) => (
                   <button
@@ -1064,7 +1147,7 @@ function ChatMessage({
                     type="button"
                     onClick={() => sendFeedback('down', feedback.reason === r.id ? null : r.id)}
                     aria-pressed={feedback.reason === r.id}
-                    className={`px-2 py-0.5 rounded-full border cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-zinc-500 ${
+                    className={`px-2 py-0.5 min-h-[24px] rounded-full border cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-zinc-500 ${
                       feedback.reason === r.id
                         ? 'border-amber-500/40 bg-amber-500/10 text-amber-300'
                         : 'border-zinc-800 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200'
@@ -1092,6 +1175,7 @@ function ChatMessage({
               <div className="flex items-center gap-1.5">
                 {onEdit && !isEditing && (
                   <button
+                    ref={editBtnRef}
                     type="button"
                     onClick={() => {
                       setDraft(message.text || '');
@@ -1181,7 +1265,7 @@ function ChatMessage({
                       className={ACTION_BTN}
                     >
                       <X className="h-3 w-3" />
-                      <span className="text-[10.5px]">Cancel</span>
+                      <span className="text-[11px]">Cancel</span>
                     </button>
                     <button
                       type="button"
@@ -1191,7 +1275,7 @@ function ChatMessage({
                         onEdit(draft.trim());
                       }}
                       aria-label="Save and regenerate"
-                      className="px-2.5 py-0.5 rounded-md bg-zinc-100 hover:bg-white disabled:bg-zinc-800 disabled:text-zinc-600 text-zinc-950 text-[10.5px] font-semibold cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-zinc-500"
+                      className="px-2.5 py-0.5 rounded-md bg-zinc-100 hover:bg-white disabled:bg-zinc-800 disabled:text-zinc-600 text-zinc-950 text-[11px] font-semibold min-h-[24px] cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-zinc-500"
                     >
                       Save
                     </button>

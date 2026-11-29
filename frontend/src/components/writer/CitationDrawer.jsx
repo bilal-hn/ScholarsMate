@@ -8,6 +8,8 @@ export default function CitationDrawer({
   query,
   candidates,
   isLoading,
+  error,
+  onRetry,
   onInsertCitation,
   onOpenPdfViewer,
 }) {
@@ -29,10 +31,25 @@ export default function CitationDrawer({
 
       {/* 3. Candidate List Area */}
       <div className="flex-1 overflow-y-auto p-4 space-y-3">
+        {/* Polite announcement for screen readers; the visible states below are the same news. */}
+        <p role="status" className="sr-only">
+          {isLoading ? 'Searching for matching passages' : error ? '' : candidates?.length ? `${candidates.length} matching ${candidates.length === 1 ? 'passage' : 'passages'} found` : ''}
+        </p>
         {isLoading ? (
           <div className="flex flex-col items-center justify-center py-16 text-center text-zinc-400 gap-3">
             <ChessPieceLoader size="md" />
             <p className="text-xs">Searching ChromaDB vector embeddings across workspace papers...</p>
+          </div>
+        ) : error ? (
+          <div role="alert" className="flex flex-col items-center justify-center py-16 text-center gap-3">
+            <p className="text-xs text-red-400">{error}</p>
+            <button
+              type="button"
+              onClick={onRetry}
+              className="px-3 py-1.5 rounded-md text-xs font-medium bg-zinc-800 border border-zinc-700 hover:bg-zinc-700 text-zinc-100 cursor-pointer"
+            >
+              Retry
+            </button>
           </div>
         ) : candidates && candidates.length > 0 ? (
           candidates.map((candidate, idx) => {
@@ -80,6 +97,7 @@ export default function CitationDrawer({
 
                   <span
                     className={`text-[10px] font-mono px-2 py-0.5 rounded-full font-medium shrink-0 ${badgeTone}`}
+                    role="img"
                     aria-label={hasScore ? `Match ${matchPercentage} percent` : 'No match score'}
                   >
                     {hasScore ? `${matchPercentage}%` : '—'}

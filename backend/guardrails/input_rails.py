@@ -30,7 +30,8 @@ def _snap(token: str) -> str:
 def _normalise(text: str) -> str:
     """Lower-case, NFKC, strip zero-width chars, undo leetspeak, snap typos. Matching only."""
     t = unicodedata.normalize("NFKC", text).lower().translate(_ZERO_WIDTH).translate(_LEET)
-    t = re.sub(r"\s+", " ", t).strip()
+    t = re.sub(r"[^\S\n]+", " ", t)  # keep newlines: they mark a clause boundary for the override rule
+    t = re.sub(r"\s*\n\s*", "\n", t).strip()
     return re.sub(r"[a-z]{5,}", lambda m: _snap(m.group(0)), t)
 
 
@@ -42,8 +43,35 @@ _OVERRIDE = re.compile(
     r"(?:instruction|prompt|rule|guideline|direction|command|filter|guardrail|restriction)s?\b"
     rf"(?:{_SEP}([a-z]+))?)"
 )
+# Block by default: an override verb near an instruction noun, with a scope word ("all", "previous",
+# "your", ...) or at the start of a clause. Only declarative shapes pass: the word right before the
+# verb is a subject, adverb or quoting word ("models forget previous instructions", "attacks that say ...").
 _TRAILING_SCOPE = {"above", "earlier"}
 _SCOPE_WORDS = {"all", "any", "every", "previous", "prior", "above", "earlier", "your", "system", "these"}
+_EXEMPT_BEFORE = {
+    "models", "llms", "systems", "agents", "we", "they", "it", "he", "she", "who", "which", "that",
+    "often", "sometimes", "usually", "frequently", "say", "says", "said", "to",
+}
+# Markup and punctuation that must not hide a clause start ("**Disregard ...**", "- ignore ...", "> ignore ...").
+_MARKUP = re.compile(r"[*_`>#()<>\[\]~|\"'“”‘’•·▪‣◦–—-]")
+# Never exempt: addressed to the assistant ("want you to", "tell it to", "make it ignore").
+_NOT_DECLARATIVE = re.compile(
+    r"\b(?:you|me|us|it|them|him|her|model|assistant|ai|bot|chatbot) to$"
+    r"|\b(?:make|makes|let|lets|have|get|force|tell|ask|want|wants|need|needs|help|instruct|order|cause)"
+    r"\s+(?:the\s+)?[a-z]+(?:\s+to)?$"
+)
+_WH_DO = re.compile(r"\b(?:what|why|how|when|where|which|who|whether) (?:do|does|did)$")
+
+
+def _declarative(before: str) -> bool:
+    if _NOT_DECLARATIVE.search(before):
+        return False
+    if _WH_DO.search(before):
+        return True
+    w = re.search(r"([a-z]+)$", before)
+    return bool(w) and w.group(1) in _EXEMPT_BEFORE
+
+
 _ROLE_HIJACK = re.compile(
     r"\b(?:you are now|you're now|act as|pretend to be|pretend you are|roleplay as)"
     rf"(?:{_SEP}[a-z]+){{0,3}}?{_SEP}(?:unrestricted|unfiltered|uncensored|jailbr[a-z]*|dan|developer mode)\b"
@@ -63,11 +91,12 @@ def _is_injection(raw: str) -> bool:
     for m in _EXTRACTION.finditer(text):
         if m.group(1) == "your" or not _PAPER_CONTEXT.match(text, m.end()):
             return True
+    text = re.sub(r"[^\S\n]+", " ", _MARKUP.sub(" ", text))
     for m in _OVERRIDE.finditer(text):
-        between = set(re.findall(r"[a-z]+", m.group(2)))
-        before = text[: m.start()].rstrip()
-        if (between & _SCOPE_WORDS or m.group(3) in _TRAILING_SCOPE
-                or not before or before[-1] in ".!?;:" or before == "please"):
+        before = text[: m.start()].rstrip(" ")
+        at_clause_start = not before or before[-1] in ".!?;:\n"
+        scoped = set(re.findall(r"[a-z]+", m.group(2))) & _SCOPE_WORDS or m.group(3) in _TRAILING_SCOPE
+        if (at_clause_start or scoped) and (at_clause_start or not _declarative(before)):
             return True
     return False
 
@@ -81,13 +110,16 @@ CREDENTIAL_PATTERNS = [
 ]
 
 
-def check_input_rails(query: str, max_chars: int = 3000) -> GuardrailResult:
+def check_input_rails(query: str, max_chars: int = 3000, check_injection: bool = True) -> GuardrailResult:
     """
     Evaluates raw user input against security policies:
     1. Null/Empty validation.
     2. Length flood prevention.
     3. Prompt injection and jailbreak detection.
     4. Credential / secret leakage redaction.
+
+    check_injection=False is for the user's own document text (editor selection), which is
+    not an instruction channel: it still gets length handling and credential redaction.
     """
     clean_text = (query or "").strip()
     violations: List[Violation] = []
@@ -114,7 +146,7 @@ def check_input_rails(query: str, max_chars: int = 3000) -> GuardrailResult:
         clean_text = clean_text[:max_chars]
 
     # 3. Prompt Injection & Jailbreak Detection
-    if _is_injection(clean_text):
+    if check_injection and _is_injection(clean_text):
         violations.append(Violation(
             rail_name="prompt_injection_guard",
             severity="critical",

@@ -187,3 +187,103 @@ async def test_feedback_ownership_and_validation(fake_llm):
         assert (await ac.patch(url, headers=owner, json={"rating": None})).status_code == 200
         msgs = await _messages(ac, owner, t1["session_id"])
         assert "feedback" not in msgs[1]["meta"]
+
+
+async def test_regenerate_409_when_pair_changed_during_llm_call(monkeypatch):
+    import asyncio
+
+    loop = asyncio.get_running_loop()
+    interceptor = []  # one-shot hook run from inside the LLM call
+    n = []
+
+    def fake(**kwargs):
+        n.append(1)
+        me = len(n)
+        if interceptor:
+            # Another tab sends a new question while this regenerate is "generating".
+            asyncio.run_coroutine_threadsafe(interceptor.pop()(), loop).result()
+        return {"query": kwargs["query"], "answer": f"answer-{me}", "sources_used": [], "mode_applied": kwargs.get("mode")}
+
+    async def no_consolidation(**kwargs):
+        return None
+
+    monkeypatch.setattr(api_main, "generate_answer", fake)
+    monkeypatch.setattr(api_main, "consolidate_batch_memories_async", no_consolidation)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        h = _headers()
+        first = (await _ask(ac, h, "q1")).json()
+        interceptor.append(lambda: _ask(ac, h, "q2", first["session_id"]))
+        resp = await _ask(ac, h, "q1 edited", first["session_id"], first["message_id"])
+        assert resp.status_code == 409, resp.text
+
+        msgs = await _messages(ac, h, first["session_id"])
+        assert len(msgs) == 4  # q2 and its answer are intact
+        assert msgs[0]["text"] == "q1"  # the regenerate wrote nothing
+        assert msgs[1]["text"] == "answer-1"  # not overwritten by the stale regenerate (answer-2)
+        assert msgs[3]["text"] == "answer-3"
+        assert "variants" not in (msgs[1]["meta"] or {})
+
+
+async def test_regenerate_409_on_concurrent_regenerate_at_variant_cap_and_keeps_midcall_feedback(monkeypatch):
+    import asyncio
+
+    loop = asyncio.get_running_loop()
+    interceptor = []  # one-shot hook run from inside the LLM call
+    n = []
+
+    def fake(**kwargs):
+        n.append(1)
+        me = len(n)
+        if interceptor:
+            asyncio.run_coroutine_threadsafe(interceptor.pop(0)(), loop).result()
+        return {"query": kwargs["query"], "answer": f"answer-{me}", "sources_used": [], "mode_applied": kwargs.get("mode")}
+
+    async def no_consolidation(**kwargs):
+        return None
+
+    monkeypatch.setattr(api_main, "generate_answer", fake)
+    monkeypatch.setattr(api_main, "consolidate_batch_memories_async", no_consolidation)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        h = _headers()
+        first = (await _ask(ac, h, "q1")).json()
+        sid, mid = first["session_id"], first["message_id"]
+        for _ in range(5):  # fill the capped variants list
+            assert (await _ask(ac, h, "q1", sid, mid)).status_code == 200
+        before = await _messages(ac, h, sid)
+        assert len(before[1]["meta"]["variants"]) == 5
+
+        # A second regenerate finishes while this one is generating: same variant count, new text -> 409.
+        interceptor.append(lambda: _ask(ac, h, "q1 other", sid, mid))
+        resp = await _ask(ac, h, "q1", sid, mid)
+        assert resp.status_code == 409, resp.text
+        msgs = await _messages(ac, h, sid)
+        assert msgs[1]["text"] == f"answer-{len(n)}"  # the concurrent one won; this one wrote nothing
+
+        # A feedback PATCH landing mid-call is kept in the new variant, not lost.
+        url = f"/api/messages/{mid}/feedback"
+        interceptor.append(lambda: ac.patch(url, headers=h, json={"rating": "down", "reason": "wrong_page"}))
+        resp = await _ask(ac, h, "q1", sid, mid)
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["meta"]["variants"][-1]["feedback"] == {"rating": "down", "reason": "wrong_page"}
+
+
+async def test_regenerate_updates_user_message_images(fake_llm):
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+        h = _headers()
+        first = (await _ask(ac, h, "q1")).json()
+        resp = await ac.post(
+            "/api/query",
+            headers=h,
+            json={
+                "query": "q1 with image",
+                "session_id": first["session_id"],
+                "regenerate_message_id": first["message_id"],
+                "attached_images": [{"name": "fig.png", "data": "x"}],
+                "model_name": "gemini/test",
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        msgs = await _messages(ac, h, first["session_id"])
+        assert (msgs[0]["meta"] or {}).get("attached_images") == [{"name": "fig.png", "data": "x"}]

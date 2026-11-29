@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 
 import pytest
@@ -12,7 +13,9 @@ pytestmark = pytest.mark.anyio
 
 
 @pytest.fixture
-async def client():
+async def client(monkeypatch):
+    # Each test runs on its own event loop; an asyncio.Lock binds to the loop that first contends for it.
+    monkeypatch.setattr(crud, "_FOLDER_TREE_LOCK", asyncio.Lock())
     # Tests skip the app lifespan, so make sure the W2 tables exist.
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
@@ -236,3 +239,17 @@ async def test_merge_duplicates_moves_memberships(client):
     assert r.status_code == 200, r.text
     listed = {f["name"]: f["item_ids"] for f in (await client.get("/api/folders", headers=h)).json()}
     assert listed == {"f1": [canon["id"]], "f2": [canon["id"]]}
+
+
+async def test_folder_cap_and_items_list_length(client, monkeypatch):
+    monkeypatch.setattr(crud, "MAX_FOLDERS", 2)
+    h = _user()
+    f = await _folder(client, h, "a")
+    await _folder(client, h, "b")
+    r = await client.post("/api/folders", headers=h, json={"name": "c"})
+    assert r.status_code == 409 and "at most 2" in r.json()["detail"]
+    await _folder(client, _user(), "other user is unaffected")
+    r = await _items(client, h, "POST", f["id"], [str(i) for i in range(501)])
+    assert r.status_code == 422
+    r = await _items(client, h, "DELETE", f["id"], [str(i) for i in range(501)])
+    assert r.status_code == 422

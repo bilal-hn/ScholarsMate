@@ -92,6 +92,7 @@ export default function ChatInterface({
   onDeleteChat,
   onOpenLitReview,
   onOpenMonograph,
+  onInsertIntoDraft,
   customKeys
 }) {
   const [messages, setMessages] = useState([]);
@@ -749,6 +750,7 @@ export default function ChatInterface({
               }
               onSelectCitation={onSelectCitation}
               onOpenMonograph={onOpenMonograph}
+              onInsertIntoDraft={onInsertIntoDraft}
             />
           ))}
 
@@ -772,11 +774,10 @@ export default function ChatInterface({
         </div>
       )}
 
-      {notice && (
-        <p role="status" className="shrink-0 text-center text-[11px] text-zinc-500 py-1 select-none">
-          {notice}
-        </p>
-      )}
+      {/* Always mounted so screen readers announce the text when it appears. */}
+      <p role="status" className={notice ? 'shrink-0 text-center text-[11px] text-zinc-400 py-1 select-none' : 'sr-only'}>
+        {notice}
+      </p>
 
       {/* Floating Chat Input with 9-Dots Matrix Menu, Scoped Docs, and Minimal Lens Selector */}
       <ChatInput

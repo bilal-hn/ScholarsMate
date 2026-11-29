@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  parseAuthors,
   parseAuthorList,
   inTextLabel,
   bibliographyEntries,
   reconcileCitations,
   partsToHtml,
+  escapeHtml,
 } from './citationFormat.js';
 
 const base = { doc_name: 'p.pdf', paper_title: 'Attention Is All You Need', venue: 'NeurIPS', year: 2017, doc_index: 3 };
@@ -15,16 +15,16 @@ const two = { ...base, authors: 'Ashish Vaswani and Noam Shazeer' };
 const three = { ...base, authors: 'Vaswani, A.; Shazeer, N.; Uszkoreit, J.' };
 const noYear = { ...one, year: null };
 
-test('parseAuthors handles the shapes the library produces', () => {
-  assert.deepEqual(parseAuthors('Vaswani, A.; Shazeer, N.'), [
+test('parseAuthorList handles the shapes the library produces', () => {
+  assert.deepEqual(parseAuthorList('Vaswani, A.; Shazeer, N.').authors, [
     { family: 'Vaswani', given: 'A.' },
     { family: 'Shazeer', given: 'N.' },
   ]);
-  assert.deepEqual(parseAuthors('Ashish Vaswani, Noam Shazeer, and Jakob Uszkoreit').map((a) => a.family), [
+  assert.deepEqual(parseAuthorList('Ashish Vaswani, Noam Shazeer, and Jakob Uszkoreit').authors.map((a) => a.family), [
     'Vaswani', 'Shazeer', 'Uszkoreit',
   ]);
-  assert.deepEqual(parseAuthors('Vaswani, A., Shazeer, N.').map((a) => a.family), ['Vaswani', 'Shazeer']);
-  assert.deepEqual(parseAuthors(null), []);
+  assert.deepEqual(parseAuthorList('Vaswani, A., Shazeer, N.').authors.map((a) => a.family), ['Vaswani', 'Shazeer']);
+  assert.deepEqual(parseAuthorList(null).authors, []);
 });
 
 test('in-text: IEEE numbers and page', () => {
@@ -144,4 +144,9 @@ test('APA with 21+ authors ends "... Last" with no ampersand', () => {
   const lead = entry({ ...base, authors: many }, 'apa').parts[0].t;
   assert.ok(lead.includes(', . . . Fam21, A.'));
   assert.ok(!lead.includes('&'));
+});
+
+test('escapeHtml escapes markup and quotes, and accepts non-strings', () => {
+  assert.equal(escapeHtml('<a href="x">&</a>'), '&lt;a href=&quot;x&quot;&gt;&amp;&lt;/a&gt;');
+  assert.equal(escapeHtml(5), '5');
 });

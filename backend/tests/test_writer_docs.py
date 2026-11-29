@@ -105,3 +105,16 @@ async def test_writer_doc_tenant_isolation(client):
 
     mine = (await client.get(url, headers=a)).json()
     assert mine["title"] == "A's" and mine["content_html"] == "<p>secret</p>"
+
+
+async def test_writer_doc_per_user_cap_is_409(client, monkeypatch):
+    from backend.db import crud
+    monkeypatch.setattr(crud, "MAX_WRITER_DOCS", 2)
+    a, b = _user(), _user()
+    for _ in range(2):
+        assert (await client.post("/api/writer/docs", headers=a, json={})).status_code == 201
+    r = await client.post("/api/writer/docs", headers=a, json={})
+    assert r.status_code == 409 and "at most 2" in r.json()["detail"]
+    assert (await client.post("/api/writer/docs", headers=b, json={})).status_code == 201  # per user
+    docs = (await client.get("/api/writer/docs", headers=a)).json()
+    assert len(docs) == 2 and all(set(d) == {"id", "title", "created_at", "updated_at"} for d in docs)

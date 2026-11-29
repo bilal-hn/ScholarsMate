@@ -1,10 +1,10 @@
 # ScholarsMate: UI/UX Design System & Frontend Architectural Rules
 
-> **Version**: 2.0.1 (checked against the code on 2026-11-25)  
+> **Version**: 2.1.0 (checked against the code on 2026-11-29)  
 > **Target Environment**: React 19, Vite, Tailwind CSS v4, Lucide Icons, KaTeX, Docx  
 > **Brand Identity**: *"YOUR RESEARCH, CHECKMATED."*
 >
-> Items marked **Not built yet** are planned behaviour from the roadmap in `ScholarsMate.md` §4, not the current app.
+> Items marked **Not built yet** are planned behaviour from the roadmap in `ScholarsMate.md` §4, not the current app. Deferred shortcuts are listed there too.
 
 ---
 
@@ -128,14 +128,15 @@ The application uses an ultra-responsive, modular canvas structure designed for 
 ### 4.1. Pillar 1: Chat & Research Canvas Rules
 1. **Generation Feedback**:
    * Responses are not streamed: `POST /api/query` returns the whole answer at once. While a request runs, the chat shows the pulsating ChessPieceLoader.
-   * **Not built yet (Phase 1):** the submit button morphs into a Stop button while a request is running.
+   * The submit button becomes a Stop button while a request is running. The backend call still finishes; Stop abandons the answer.
 2. **Citation Rendering**:
    * In-text citations must render as interactive badges: `[DocName, p. X]`.
    * Clicking a citation badge immediately opens the split-screen PDF Viewer and jumps directly to page `X`.
 3. **Action Strips**:
    * Assistant messages have a one-click copy action (multi-format clipboard copy, `ChatMessage.jsx`).
    * The whole chat can be exported as Markdown.
-   * **Not built yet (Phase 1):** separate LaTeX formula copy, "Try Again" / Regenerate, and a fact-check feedback flag.
+   * Copy Markdown (keeps `$...$` LaTeX), "Try again" with variants, editing the last question, and a feedback rating. Empty chats show prompt starters.
+   * **Not built yet:** PDF and BibTeX thread export.
 4. **Research Mode Indicators**:
    * Clear visual indicator for `/paper` (Strict Document RAG, 100% grounded) vs `/general` (Hybrid Research Companion).
 
@@ -155,13 +156,13 @@ The application uses an ultra-responsive, modular canvas structure designed for 
 ### 4.3. Pillar 3: MS Word-Style Document Writer Rules
 1. **Strict Text & Tables Focus**:
    * Visual canvas must look and feel like Microsoft Word or Google Docs (centered page with margins and drop shadow).
-   * Current page: US Letter, 816 × 1056 px (`.word-document-canvas` in `index.css`), with about 32–44 px padding rather than 1-inch margins. There is no A4 option, though code comments call it A4.
+   * Page: Letter or A4 toggle (saved in `scholarsmate_writer_page_size`), 1-inch margins (`.word-document-canvas` in `index.css`).
+   * The `/writer` route opens `WriterHome`, a document list backed by the standalone documents API. A status bar shows save state with retry; the outline, Find & Replace (`FindReplaceBar.jsx`) and table operations (`tableOps.js`) sit in the editor.
    * Focus exclusively on publication text formatting and academic tables. (No complex floating graphics or shapes).
 2. **Dual-Engine Citation UX**:
    * Text selection opens a floating menu with cite actions (`FloatingBubbleMenu.jsx`).
-   * **Manual Mode** (`LibraryCitationDrawer.jsx`): Search library references, select style (IEEE, APA 7, Harvard), pick page number, insert in-text citation. A References list is built at PDF export. **Not built yet:** Chicago style.
-   * **AI-Assisted Mode** (`CitationDrawer.jsx`): Embeds selected claim, finds top ChromaDB chunks, displays **similarity percentage badge** (e.g. `94% Match`), and allows 1-click grounded citation insertion.
-   * The two modes are separate drawers today; unifying them into one drawer is Phase 2.
+   * One drawer, `CiteDrawer.jsx`, with two tabs. **From library**: search library references, select style (IEEE, APA 7, Harvard), pick page number, insert in-text citation. **AI match**: embeds the selected claim, finds top ChromaDB chunks, shows a similarity percentage badge (e.g. `94% Match`), and allows 1-click grounded citation insertion.
+   * `utils/citationFormat.js` is the only citation formatter. The References list updates as citations are added or removed. **Not built yet:** Chicago style.
 
 ---
 
@@ -172,13 +173,13 @@ The application uses an ultra-responsive, modular canvas structure designed for 
      * `chat/` — ChatInterface, ChatMessage, ChatInput, ChatSidebar, QueryNavigator, WorkspaceLoadingState.
      * `common/` — AppLogo, BrandName, ChessPieceLoader, ErrorBoundary, ScholarsMateIntro.
      * `document/` — DocumentSidebar, DocumentSelector, CreateWorkspaceModal.
-     * `home/` — HomeView.
+     * `home/` — HomeView, HomeRecent, HomeShowcase.
      * `layout/` — TopNavbar, Header, AuthProfile, SettingsModal, ProfileSettingsModal.
      * `library/` — LibraryView, LibraryInspector, DuplicateMerger, FolderTree, folderTreeUtils (pure tree and smart-collection helpers, tested with `node --test`).
      * `modals/` — GlobalSearchModal, LiteratureReviewModal, ThemeModal, BrainModal, AuthModal, CustomLensModal, NewChatModal, PromptInspectorModal.
      * `theme/` — AnimatedThemeCanvas.
      * `viewer/` — PdfViewer.
-     * `writer/` — DocumentWriter, CitationDrawer, LibraryCitationDrawer, FloatingBubbleMenu, InlineAskAIDrawer.
+     * `writer/` — WriterHome, DocumentWriter, ChatWriterPanel, CiteDrawer, CitationDrawer, LibraryCitationDrawer, FindReplaceBar, FloatingBubbleMenu, InlineAskAIDrawer, saveQueue, tableOps, insertText, docLayout, docExport.
 2. **State Management & URL Synchronization**:
    * URL routes (`/home`, `/chat`, `/library`, `/writer`) must stay synchronized using `window.history.pushState` and popstate listeners without full page reloads.
 3. **BYOK Security Hygiene**:

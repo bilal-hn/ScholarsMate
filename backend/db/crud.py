@@ -4,9 +4,9 @@ import uuid
 from datetime import datetime
 from typing import List, Optional, Any
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, delete as sql_delete
+from sqlalchemy import select, func, delete as sql_delete
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import selectinload, load_only
 from backend.db.models import ChatSession, ChatMessage, User, Workspace, WorkspaceDraft, BrainMemory, UserDocument, WriterDocument, Folder, FolderItem
 
 
@@ -481,6 +481,34 @@ async def add_message(
     message.sources_used = _normalize_json_list(message.sources_used)
     message.meta = _normalize_json_dict(message.meta)
     return message
+
+
+async def last_pair_state(db: AsyncSession, session_id: str) -> tuple:
+    """(last two message ids, fresh fields of the last message as a dict), read fresh from the DB.
+
+    Column selects bypass the session's identity map, so this sees other requests' commits.
+    The dict has text, sources_used, model_name, mode_applied and meta (empty dict if no rows).
+    """
+    res = await db.execute(
+        select(
+            ChatMessage.id, ChatMessage.text, ChatMessage.sources_used,
+            ChatMessage.model_name, ChatMessage.mode_applied, ChatMessage.meta,
+        )
+        .where(ChatMessage.session_id == session_id)
+        .order_by(ChatMessage.timestamp.desc())
+        .limit(2)
+    )
+    rows = res.all()
+    last = {}
+    if rows:
+        last = {
+            "text": rows[0][1],
+            "sources_used": _normalize_json_list(rows[0][2]),
+            "model_name": rows[0][3],
+            "mode_applied": rows[0][4],
+            "meta": _normalize_json_dict(rows[0][5]) or {},
+        }
+    return tuple(r[0] for r in rows), last
 
 
 async def update_message(db: AsyncSession, msg: ChatMessage, **fields) -> ChatMessage:
@@ -1111,9 +1139,19 @@ async def update_library_doc_attachment(
 # STANDALONE WRITER DOCUMENTS
 # =============================================================================
 
+MAX_WRITER_DOCS = 1000
+MAX_FOLDERS = 500
+
+
+class WriterDocLimit(Exception):
+    """Per-user document cap reached; the route maps it to 409."""
+
+
 async def list_writer_docs(db: AsyncSession, user_id: str) -> List[WriterDocument]:
+    """Metadata only: content_html and citations_data stay unloaded (they can be megabytes)."""
     res = await db.execute(
         select(WriterDocument)
+        .options(load_only(WriterDocument.id, WriterDocument.title, WriterDocument.created_at, WriterDocument.updated_at))
         .where(WriterDocument.user_id == user_id)
         .order_by(WriterDocument.updated_at.desc())
     )
@@ -1128,6 +1166,10 @@ async def get_writer_doc(db: AsyncSession, doc_id: str, user_id: str) -> Optiona
 
 
 async def create_writer_doc(db: AsyncSession, user_id: str, title: str, content_html: str, citations_data: list) -> WriterDocument:
+    # ponytail: count-then-insert is not atomic, so concurrent creates can overshoot the cap by a few.
+    count = (await db.execute(select(func.count()).select_from(WriterDocument).where(WriterDocument.user_id == user_id))).scalar_one()
+    if count >= MAX_WRITER_DOCS:
+        raise WriterDocLimit(f"You can keep at most {MAX_WRITER_DOCS} documents. Delete some to create more.")
     doc = WriterDocument(user_id=user_id, title=title, content_html=content_html, citations_data=citations_data)
     db.add(doc)
     await db.commit()
@@ -1245,6 +1287,8 @@ async def create_folder(db: AsyncSession, user_id: str, name: str, parent_id: Op
     """None when parent_id is not the caller's folder (404); FolderConflict past max depth."""
     async with _FOLDER_TREE_LOCK:
         folders = await _folder_map(db, user_id)
+        if len(folders) >= MAX_FOLDERS:
+            raise FolderConflict(f"You can keep at most {MAX_FOLDERS} folders. Delete some to create more.")
         if parent_id is not None:
             if parent_id not in folders:
                 return None
@@ -1308,28 +1352,30 @@ async def _owned_doc_ids(db: AsyncSession, user_id: str, document_ids: List[str]
 
 async def add_folder_items(db: AsyncSession, user_id: str, folder_id: str, document_ids: List[str]) -> Optional[dict]:
     """None -> 404 (folder or any document not the caller's; nothing changes). Idempotent."""
-    folders = await _folder_map(db, user_id)
-    wanted = await _owned_doc_ids(db, user_id, document_ids)
-    if folder_id not in folders or wanted is None:
-        return None
-    # ON CONFLICT DO NOTHING keeps a double-submitted add idempotent instead of a 500.
-    await db.execute(
-        sqlite_insert(FolderItem)
-        .values([{"folder_id": folder_id, "document_id": d} for d in wanted])
-        .on_conflict_do_nothing()
-    )
-    await db.commit()
-    return await _folder_with_items(db, folders, folder_id)
+    async with _FOLDER_TREE_LOCK:  # a concurrent delete_folder must not leave an orphan membership row
+        folders = await _folder_map(db, user_id)
+        wanted = await _owned_doc_ids(db, user_id, document_ids)
+        if folder_id not in folders or wanted is None:
+            return None
+        # ON CONFLICT DO NOTHING keeps a double-submitted add idempotent instead of a 500.
+        await db.execute(
+            sqlite_insert(FolderItem)
+            .values([{"folder_id": folder_id, "document_id": d} for d in wanted])
+            .on_conflict_do_nothing()
+        )
+        await db.commit()
+        return await _folder_with_items(db, folders, folder_id)
 
 
 async def remove_folder_items(db: AsyncSession, user_id: str, folder_id: str, document_ids: List[str]) -> Optional[dict]:
     """None -> 404. Removing a non-member is a no-op."""
-    folders = await _folder_map(db, user_id)
-    wanted = await _owned_doc_ids(db, user_id, document_ids)
-    if folder_id not in folders or wanted is None:
-        return None
-    await db.execute(
-        sql_delete(FolderItem).where(FolderItem.folder_id == folder_id, FolderItem.document_id.in_(wanted))
-    )
-    await db.commit()
-    return await _folder_with_items(db, folders, folder_id)
+    async with _FOLDER_TREE_LOCK:
+        folders = await _folder_map(db, user_id)
+        wanted = await _owned_doc_ids(db, user_id, document_ids)
+        if folder_id not in folders or wanted is None:
+            return None
+        await db.execute(
+            sql_delete(FolderItem).where(FolderItem.folder_id == folder_id, FolderItem.document_id.in_(wanted))
+        )
+        await db.commit()
+        return await _folder_with_items(db, folders, folder_id)

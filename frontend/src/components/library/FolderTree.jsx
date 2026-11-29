@@ -347,7 +347,7 @@ export default function FolderTree({ folders, activeFolderId, onSelect, onChange
   };
 
   // ---- render ---------------------------------------------------------------
-  const iconButton = 'p-0.5 rounded text-zinc-500 hover:text-zinc-100 hover:bg-zinc-700/70 cursor-pointer transition-colors';
+  const iconButton = 'inline-flex items-center justify-center min-h-[24px] min-w-[24px] rounded text-zinc-500 hover:text-zinc-100 hover:bg-zinc-700/70 cursor-pointer transition-colors';
 
   const createRow = (parentId, depth) => (
     <div key={`create-${parentId || ROOT}`} className="flex items-center gap-1 pr-1 py-1" style={indent(depth)}>
@@ -462,6 +462,7 @@ export default function FolderTree({ folders, activeFolderId, onSelect, onChange
                         tabIndex={-1}
                         className={iconButton}
                         aria-label={`New subfolder in ${node.name}`}
+                        aria-keyshortcuts="N"
                         title="New subfolder (N)"
                         onClick={(e) => {
                           e.stopPropagation();
@@ -475,6 +476,7 @@ export default function FolderTree({ folders, activeFolderId, onSelect, onChange
                         tabIndex={-1}
                         className={iconButton}
                         aria-label={`Move ${node.name} to…`}
+                        aria-keyshortcuts="M"
                         title="Move to… (M)"
                         onClick={(e) => {
                           e.stopPropagation();
@@ -489,6 +491,7 @@ export default function FolderTree({ folders, activeFolderId, onSelect, onChange
                         tabIndex={-1}
                         className={iconButton}
                         aria-label={`Rename ${node.name}`}
+                        aria-keyshortcuts="F2"
                         title="Rename (F2)"
                         onClick={(e) => {
                           e.stopPropagation();
@@ -502,6 +505,7 @@ export default function FolderTree({ folders, activeFolderId, onSelect, onChange
                         tabIndex={-1}
                         className={`${iconButton} hover:text-red-400`}
                         aria-label={`Delete ${node.name}`}
+                        aria-keyshortcuts="Delete"
                         title="Delete (Del)"
                         onClick={(e) => {
                           e.stopPropagation();

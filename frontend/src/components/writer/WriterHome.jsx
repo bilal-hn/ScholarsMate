@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { ArrowLeft, FileText, ListTree, Pencil, Plus, Trash2, X } from 'lucide-react';
 import DocumentWriter from './DocumentWriter';
 import ErrorBoundary from '../common/ErrorBoundary';
+import { saveQueue, sourceKeyOf } from './saveQueue';
 import {
   listWriterDocsAPI,
   createWriterDocAPI,
@@ -51,6 +52,8 @@ export default function WriterHome({
   const [focusReq, setFocusReq] = useState(null);
   const [headings, setHeadings] = useState([]); // outline of the open document
   const [newDocId, setNewDocId] = useState(null); // a doc just created: focus its title
+  const [creating, setCreating] = useState(false); // a New is in flight: a double click must not make two docs
+  const [renamed, setRenamed] = useState(null); // { id, title } of the last sidebar rename, pushed into the open editor
   const scrollToHeadingRef = useRef(null);
   const cancelRef = useRef(false);
   const asideRef = useRef(null);
@@ -93,14 +96,20 @@ export default function WriterHome({
   }, [listNonce]);
 
   const handleNew = async () => {
+    if (creating) return;
+    setCreating(true);
     setError('');
     try {
       const doc = await createWriterDocAPI({});
       setDocs((prev) => [doc, ...prev].sort(byUpdatedDesc));
       setNewDocId(doc.id);
       selectDoc(doc.id);
-    } catch {
-      setError('Could not create a document.');
+    } catch (err) {
+      // e.g. the 409 when the document cap is reached carries its own explanation
+      const detail = err?.response?.data?.detail;
+      setError(typeof detail === 'string' && detail ? detail : 'Could not create a document.');
+    } finally {
+      setCreating(false);
     }
   };
 
@@ -137,6 +146,8 @@ export default function WriterHome({
     try {
       const saved = await updateWriterDocAPI(id, { title });
       handleSaved(saved);
+      saveQueue.retitle(sourceKeyOf('doc', id), saved.title); // a parked snapshot must not revert it
+      setRenamed({ id, title: saved.title });
     } catch {
       setError('Could not rename the document.');
     }
@@ -146,6 +157,7 @@ export default function WriterHome({
     setConfirmDeleteId(null);
     try {
       await deleteWriterDocAPI(id);
+      saveQueue.discard(sourceKeyOf('doc', id)); // floor = current seq: queued older saves are dropped, and a reused id (SQLite) still saves
       const idx = docs.findIndex((d) => d.id === id);
       const rest = docs.filter((d) => d.id !== id);
       const next = rest[Math.min(idx, rest.length - 1)];
@@ -175,7 +187,8 @@ export default function WriterHome({
             type="button"
             onClick={handleNew}
             data-new-doc
-            className="flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium bg-amber-500/10 text-amber-400 border border-amber-500/30 hover:bg-amber-500/20 transition-colors cursor-pointer"
+            disabled={creating}
+            className="flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium bg-amber-500/10 text-amber-400 border border-amber-500/30 hover:bg-amber-500/20 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             aria-label="New document"
           >
             <Plus className="h-3.5 w-3.5" />
@@ -202,7 +215,7 @@ export default function WriterHome({
           </div>
         )}
 
-        <ul className="flex-1 overflow-y-auto px-2 py-2 space-y-0.5">
+        <ul aria-busy={loading} className="flex-1 overflow-y-auto px-2 py-2 space-y-0.5">
           {loading && <li className="px-2 py-2 text-xs text-zinc-500">Loading...</li>}
           {!loading && !listError && docs.length === 0 && (
             <li className="px-2 py-2 text-xs text-zinc-500">No documents yet.</li>
@@ -335,6 +348,7 @@ export default function WriterHome({
             <DocumentWriter
               source={{ type: 'doc', id: openId }}
               onSaved={handleSaved}
+              externalTitle={renamed}
               autoFocusTitle={openId === newDocId}
               onHeadingsChange={setHeadings}
               onOutlineReady={handleOutlineReady}
@@ -353,7 +367,8 @@ export default function WriterHome({
               <button
                 type="button"
                 onClick={handleNew}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium bg-amber-500/10 text-amber-400 border border-amber-500/30 hover:bg-amber-500/20 transition-colors cursor-pointer"
+                disabled={creating}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium bg-amber-500/10 text-amber-400 border border-amber-500/30 hover:bg-amber-500/20 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <Plus className="h-4 w-4" />
                 <span>New document</span>
