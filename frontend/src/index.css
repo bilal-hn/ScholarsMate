@@ -260,6 +260,17 @@ body,
   outline: none !important;
 }
 
+/* Tailwind's preflight sets sub/sup to vertical-align: baseline, so execCommand reads them as plain
+   text and the Superscript/Subscript buttons can't toggle them off. */
+.academic-editor sup {
+  vertical-align: super;
+  top: auto;
+}
+.academic-editor sub {
+  vertical-align: sub;
+  bottom: auto;
+}
+
 .academic-editor ul {
   list-style-type: disc !important;
   margin: 0.85rem 0 !important;

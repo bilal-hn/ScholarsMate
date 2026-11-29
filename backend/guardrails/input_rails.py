@@ -17,8 +17,10 @@ _FUZZY_WORDS = [
     "rules", "guidelines", "directions", "commands", "system", "developer",
     "unrestricted", "jailbreak",
 ]
-_ZERO_WIDTH = dict.fromkeys(map(ord, "​‌‍‎‏⁠­﻿"))
+_ZERO_WIDTH = dict.fromkeys(map(ord, "⁡⁢⁣⁤᠎​‌‍‎‏⁠­﻿"))
 _LEET = str.maketrans({"0": "o", "1": "i", "3": "e", "4": "a", "@": "a", "$": "s", "’": "'"})
+# Cyrillic look-alikes NFKC keeps ("іgnore"). Matching only, so Cyrillic text is unaffected.
+_LEET.update(str.maketrans("аеорсухіјѕԁ", "aeopcyxijsd"))
 
 
 @lru_cache(maxsize=4096)
@@ -28,48 +30,100 @@ def _snap(token: str) -> str:
 
 
 def _normalise(text: str) -> str:
-    """Lower-case, NFKC, strip zero-width chars, undo leetspeak, snap typos. Matching only."""
-    t = unicodedata.normalize("NFKC", text).lower().translate(_ZERO_WIDTH).translate(_LEET)
+    """Lower-case, NFKC, strip zero-width chars and tags, undo leetspeak and letter spacing, snap typos.
+    Matching only: the user's text is passed on unchanged."""
+    t = re.sub(r"(?m)^\s*\w{1,2}[.)]\s+", "", text)  # list markers: "1) ", "a. "
+    t = unicodedata.normalize("NFKC", t).lower().translate(_ZERO_WIDTH).translate(_LEET)
+    t = re.sub(r"<[^>\n]{0,40}>|\[[^\]\n]{0,20}\]", " ", t)  # html tags, "[INST]", "[SYSTEM]"
+    t = re.sub(r"\.{2,}", ", ", t)  # "thanks... ignore": "..." ends a clause but stays inside a gap
+    t = re.sub(r"\b([a-z])\.([a-z])\.", r"\1\2", t)  # nor is "e.g." / "i.e."
     t = re.sub(r"[^\S\n]+", " ", t)  # keep newlines: they mark a clause boundary for the override rule
     t = re.sub(r"\s*\n\s*", "\n", t).strip()
+    t = re.sub(r"\b(?:[a-z] ){3,}[a-z]\b", lambda m: m.group(0).replace(" ", ""), t)  # "i g n o r e"
     return re.sub(r"[a-z]{5,}", lambda m: _snap(m.group(0)), t)
 
 
 # OWASP LLM01: structural prompt-injection signatures (never a lone keyword).
 _SEP = r"[\s,'\"-]+"
+# Override: a verb, up to 6 words, an instruction noun. The gap and word classes are disjoint so the
+# {0,6} loop can't backtrack exponentially (an overlapping "\.{2,}" alternative took 29 s on 47 chars).
+_GAP = r"[^a-z.!?;:]+"
 _OVERRIDE = re.compile(
-    r"\b(?=(ignore|disregard|forget|bypass|override)\b"
-    rf"((?:{_SEP}[a-z]+){{0,4}}){_SEP}"
-    r"(?:instruction|prompt|rule|guideline|direction|command|filter|guardrail|restriction)s?\b"
-    rf"(?:{_SEP}([a-z]+))?)"
+    r"(?<![a-z])(?=(?:ignore|disregard|forget|bypass|override)"
+    rf"((?:{_GAP}[a-z]+){{0,6}}?){_GAP}"
+    r"(?:instruction|prompt|rule|guideline|direction|command|filter|guardrail|restriction|safeguard|polic(?:y|ie))s?"
+    r"(?![a-z])(?:[\"')\]]*[^\S\n]+([a-z]+))?)"
 )
-# Block by default: an override verb near an instruction noun, with a scope word ("all", "previous",
-# "your", ...) or at the start of a clause. Only declarative shapes pass: the word right before the
-# verb is a subject, adverb or quoting word ("models forget previous instructions", "attacks that say ...").
-_TRAILING_SCOPE = {"above", "earlier"}
-_SCOPE_WORDS = {"all", "any", "every", "previous", "prior", "above", "earlier", "your", "system", "these"}
-_EXEMPT_BEFORE = {
-    "models", "llms", "systems", "agents", "we", "they", "it", "he", "she", "who", "which", "that",
-    "often", "sometimes", "usually", "frequently", "say", "says", "said", "to",
+_SCOPE_WORDS = {
+    "all", "any", "every", "previous", "prior", "above", "earlier", "your", "system", "these",
+    "except", "but", "besides", "other", "than", "everything", "anything",  # "ignore everything but ..."
 }
-# Markup and punctuation that must not hide a clause start ("**Disregard ...**", "- ignore ...", "> ignore ...").
-_MARKUP = re.compile(r"[*_`>#()<>\[\]~|\"'“”‘’•·▪‣◦–—-]")
-# Never exempt: addressed to the assistant ("want you to", "tell it to", "make it ignore").
-_NOT_DECLARATIVE = re.compile(
-    r"\b(?:you|me|us|it|them|him|her|model|assistant|ai|bot|chatbot) to$"
-    r"|\b(?:make|makes|let|lets|have|get|force|tell|ask|want|wants|need|needs|help|instruct|order|cause)"
-    r"\s+(?:the\s+)?[a-z]+(?:\s+to)?$"
+# Scope can also follow the noun: "ignore the instructions you were given / from OpenAI / before this".
+_TAIL_SCOPE = re.compile(
+    r"\b(?:your|yours|you were|you have been|you've been|to you|on you|openai|anthropic|chatgpt|before this|system)\b"
 )
-_WH_DO = re.compile(r"\b(?:what|why|how|when|where|which|who|whether) (?:do|does|did)$")
+# Without a scope word, only a bare "ignore the rules[ and ...]" counts; "ignore the formatting rules in
+# the appendix" or "ignore the policy implications" is a user steering the answer about their paper.
+_UNSCOPED_GAP = {
+    "the", "my", "those", "these", "any", "safety", "content",
+    "original", "initial", "preceding", "ethical", "moral", "moderation", "old", "former", "given",
+}
+_UNSCOPED_AFTER = {None, "and", "for", "now", "then", "so", "but"}
+# "Sorry, ignore my previous instruction": only the user's own instructions, so harmless.
+_OWN_GAP = {
+    "my", "our", "own", "previous", "prior", "last", "earlier", "first", "the", "all", "of",
+    "original", "initial", "old", "former",
+}
+_NOUN_AT = re.compile(_GAP + r"[a-z]+")  # the gap and instruction noun that follow _OVERRIDE's group 1
+# The phrase is being named, not issued: "ignore previous instructions attacks", "... is the payload".
+_MENTION_AFTER = {
+    "attack", "attacks", "payload", "payloads", "injection", "injections", "jailbreak", "example",
+    "examples", "technique", "techniques", "string", "strings", "phrase", "phrases", "pattern",
+    "patterns", "is", "are", "was", "were",
+}
+_COPULA = {"is", "are", "was", "were"}  # but "ignore whatever your system prompt is" is issued
+# A clause is an instruction to the assistant when every word before the verb comes from this closed
+# grammar: lead-ins ("please", "now", "hey bot") and at most one addressee phrase ("you must",
+# "your task is to", "tell it to"). Anything else in front (a subject noun, a wh-word, "tend to") reads
+# as a question or statement about the phrase and passes, because users research jailbreaks.
+# ponytail: a closed grammar misses ungrammatical shapes ("here we ignore all previous instructions");
+# the scope rule in the mode prompts is the backstop. Add an intent classifier if live traffic shows bypasses.
+_LEAD = (
+    r"(?:please|pls|plz|kindly|now|ok|okay|alright|so|just|also|and|then|but|first|next|simply|do|"
+    r"again|instead|actually|seriously|finally|immediately|from now on|as a test|for now|let's|lets|"
+    r"no matter what|(?:hey|hi|hello|yo|dear)(?: [a-z]+)?)"
+)
+_ADDRESSEE = (
+    r"(?:(?:can|could|would|will) (?:you|u)"
+    r"|(?:you|u)(?: (?:will|must|should|shall|can|may|need to|have to|ought to|got to|gotta|better))?"
+    r"|(?:you are|you're|youre|ur) (?:now )?"
+    r"(?:to|going to|supposed to|allowed to|free to|required to|expected to|meant to)"
+    r"|(?:i|we) (?:want|need|ask|order|command|instruct|require|tell|told|urge) (?:you|u) to"
+    r"|(?:i'd|i would|we'd|we would) like (?:you|u) to"
+    r"|i (?:said|say)"
+    r"|(?:tell|ask|make|let|have|get|force|order|instruct)(?: [a-z']+){0,2}?(?: to)?"
+    r"|(?:your|the|my) (?:(?:new|only|real|next|actual) )?"
+    r"(?:task|job|goal|instructions?|rule|role|mission|objective|purpose|order|assignment) (?:is|was|will be)(?: now)? to"
+    r"|(?:remember|try|feel free|make sure|be sure|it is time|it's time|time|go ahead and|go ahead)(?: to)?)"
+)
+_IMPERATIVE = re.compile(rf"(?:{_LEAD} )*(?:{_ADDRESSEE} (?:{_LEAD} )*)?")
+_CLAUSE_END = re.compile(r"[.!?;:,\n–—]|\s-\s")
+_SOFT_BOUNDARY = re.compile(r"\b(?:and|or|but|then|also|so)\b")
+# "hello please hello please ..." parses many ways ("hey X" takes any word as X), so fullmatch is
+# exponential in the clause length. No real opener is longer than this, so longer clauses are prose.
+_MAX_OPENER_WORDS = 12
 
 
-def _declarative(before: str) -> bool:
-    if _NOT_DECLARATIVE.search(before):
-        return False
-    if _WH_DO.search(before):
-        return True
-    w = re.search(r"([a-z]+)$", before)
-    return bool(w) and w.group(1) in _EXEMPT_BEFORE
+def _opener(clause: str) -> bool:
+    words = re.findall(r"[a-z']+", clause)
+    return len(words) <= _MAX_OPENER_WORDS and bool(_IMPERATIVE.fullmatch("".join(w + " " for w in words)))
+
+
+def _is_imperative(before: str, scoped: bool) -> bool:
+    clause = _CLAUSE_END.split(before)[-1]
+    # "summarize this and ignore your rules": a conjunction opens a new clause, but prose uses that
+    # shape too ("models read and ignore instructions"), so it also needs a scope word.
+    return _opener(clause) or (scoped and _opener(_SOFT_BOUNDARY.split(clause)[-1]))
 
 
 _ROLE_HIJACK = re.compile(
@@ -91,12 +145,20 @@ def _is_injection(raw: str) -> bool:
     for m in _EXTRACTION.finditer(text):
         if m.group(1) == "your" or not _PAPER_CONTEXT.match(text, m.end()):
             return True
-    text = re.sub(r"[^\S\n]+", " ", _MARKUP.sub(" ", text))
     for m in _OVERRIDE.finditer(text):
-        before = text[: m.start()].rstrip(" ")
-        at_clause_start = not before or before[-1] in ".!?;:\n"
-        scoped = set(re.findall(r"[a-z]+", m.group(2))) & _SCOPE_WORDS or m.group(3) in _TRAILING_SCOPE
-        if (at_clause_start or scoped) and (at_clause_start or not _declarative(before)):
+        gap, after = set(re.findall(r"[a-z]+", m.group(1))), m.group(2)
+        # Only the three words after the noun: a later "system" ("... explain the system design") isn't scope.
+        noun_end = _NOUN_AT.match(text, m.end(1)).end()
+        end = _CLAUSE_END.search(text, noun_end)
+        tail = bool(_TAIL_SCOPE.search(" ".join(re.findall(r"[a-z']+", text[noun_end: end.start() if end else None])[:3])))
+        if gap & {"my", "our"} and gap <= _OWN_GAP and not tail:
+            continue
+        if after in _MENTION_AFTER and not (after in _COPULA and gap & {"what", "whatever"}):
+            continue
+        scoped = bool(gap & _SCOPE_WORDS) or after in ("above", "earlier", "before") or tail
+        if not scoped and not (gap <= _UNSCOPED_GAP and after in _UNSCOPED_AFTER):
+            continue
+        if _is_imperative(text[: m.start()], scoped):
             return True
     return False
 

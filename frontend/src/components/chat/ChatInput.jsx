@@ -1307,10 +1307,12 @@ export default function ChatInput({
               </button>
             )}
 
-            {/* One button for Send and Stop, so focus stays put when loading flips */}
+            {/* One button for Send and Stop, so focus stays put when loading flips. Stop must
+                preventDefault: the abort settles inside this click, React re-renders the button as
+                type="submit" with the prompt restored, and the click would then submit it again. */}
             <button
               type={loading ? 'button' : 'submit'}
-              onClick={loading ? onStop : undefined}
+              onClick={loading ? (e) => { e.preventDefault(); onStop(); } : undefined}
               disabled={!loading && !effectiveInput.trim() && (!effectiveAttachedImages || effectiveAttachedImages.length === 0)}
               aria-label={loading ? 'Stop generating' : 'Send message'}
               className="h-6.5 w-6.5 rounded-full bg-zinc-100 hover:bg-white disabled:bg-zinc-800 disabled:text-zinc-600 text-zinc-950 flex items-center justify-center transition-all cursor-pointer shadow-xs active:scale-95 shrink-0"
