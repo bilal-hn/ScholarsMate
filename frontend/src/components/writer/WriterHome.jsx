@@ -598,14 +598,14 @@ export default function WriterHome({
             </div>
 
             <div className="flex items-center gap-2">
-              {linkedChat && onOpenInChat && (
+              {onOpenInChat && (
                 <button
                   type="button"
                   onClick={() => onOpenInChat(openDoc, { newChat: false })}
                   className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border border-zinc-700 transition-colors cursor-pointer"
                 >
                   <MessageSquare className="h-3.5 w-3.5 text-sky-400" />
-                  <span>Back to Old Chat</span>
+                  <span>{linkedChat ? 'Back to Old Chat' : 'Open in Existing Chat'}</span>
                 </button>
               )}
               {onOpenInChat && (

@@ -69,6 +69,7 @@ export default function ChatInput({
   onExportTranscript,
   onClearMessages,
   hasWriterButton = false,
+  writerDocTitle = null,
   onToggleWriter,
   onDismissWriterBadge,
   onDocumentUploaded,
@@ -687,8 +688,10 @@ export default function ChatInput({
             onClick={onToggleWriter}
             className="inline-flex items-center gap-1.5 px-2.5 py-0.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 hover:border-zinc-700 rounded-full text-[11px] text-zinc-300 hover:text-zinc-100 shadow-md transition-all cursor-pointer select-none group animate-in fade-in slide-in-from-bottom-2 duration-150"
           >
-            <FileText className="h-3 w-3 text-zinc-400 group-hover:text-amber-400 transition-colors" />
-            <span className="font-medium text-[11px] tracking-tight">Document</span>
+            <FileText className="h-3 w-3 text-zinc-400 group-hover:text-amber-400 transition-colors shrink-0" />
+            <span className="font-medium text-[11px] tracking-tight truncate max-w-[160px]">
+              {writerDocTitle || 'Document'}
+            </span>
             {onDismissWriterBadge && (
               <button
                 type="button"

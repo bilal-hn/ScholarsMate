@@ -825,6 +825,35 @@ async def delete_session_endpoint(
 # CORE RAG QUERY ENDPOINT (TENANT-SCOPED PERSISTENCE)
 # =============================================================================
 
+_TITLE_PREFIX_RE = re.compile(
+    r"^(?:how\s+(?:many|much|do\s+i|can\s+i|to)|what(?:'s|\s+is|\s+are)(?:\s+the)?|can\s+you|could\s+you|please|tell\s+me(?:\s+about)?|explain|why\s+(?:does|is|do|are)|is\s+there|are\s+there|i\s+want\s+to\s+know)\b\s*",
+    re.IGNORECASE,
+)
+_TITLE_STOPWORDS = frozenset({
+    "i", "me", "my", "we", "our", "you", "your", "a", "an", "the", "in", "on", "at",
+    "to", "for", "of", "from", "by", "with", "is", "are", "was", "were", "be", "been",
+    "can", "could", "would", "should", "will", "do", "does", "did", "have", "has",
+    "this", "that", "these", "those", "please", "about",
+})
+_DEFAULT_CHAT_TITLE_RE = re.compile(r"^(?:new\s+(?:research\s+)?chat|chat\s+\d+)$", re.IGNORECASE)
+
+
+def _generate_concise_chat_title(query: str) -> str:
+    """Derives a short, topic-focused chat title (2-4 words) from the user's opening query."""
+    cleaned = _TITLE_PREFIX_RE.sub("", (query or "").strip())
+    cleaned = re.sub(r"[?!.,;:\"'`]+$", "", cleaned).strip()
+    tokens = [t for t in re.split(r"\s+", cleaned) if t]
+    keywords = [t for t in tokens if t.lower().strip("?!.,;:") not in _TITLE_STOPWORDS]
+    chosen = (keywords or tokens)[:4]
+    if not chosen:
+        return (query or "New Research Chat").strip()[:40] or "New Research Chat"
+    formatted = [
+        t if (t.isupper() and len(t) <= 6) or any(c.isdigit() for c in t) else t.capitalize()
+        for t in chosen
+    ]
+    return " ".join(formatted)[:42]
+
+
 @app.post("/api/query", response_model=QueryResponse)
 async def query_rag(
     request: QueryRequest,
@@ -930,7 +959,7 @@ async def query_rag(
             created_session = True
             new_session = await crud.create_chat_session(
                 db, 
-                title=request.query[:40] + "...", 
+                title=_generate_concise_chat_title(request.query),
                 doc_names=target_documents, 
                 user_id=current_user.id,
                 active_mode=target_mode
@@ -940,6 +969,15 @@ async def query_rag(
         # 4. Fetch history from DB or fallback to payload
         if db_messages is None:
             db_messages = await crud.get_session_messages(db, session_id)
+        if (
+            not created_session
+            and session_exists
+            and current_session
+            and len(db_messages) == 0
+            and _DEFAULT_CHAT_TITLE_RE.match((current_session.title or "").strip())
+        ):
+            current_session.title = _generate_concise_chat_title(request.query)
+            await db.commit()
         # Never fall back to the client payload on a regenerate: it still contains the pair being replaced.
         if db_messages or regen_id:
             history_list = [{"sender": m.sender, "text": m.text} for m in db_messages[-6:]]

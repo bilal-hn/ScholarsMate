@@ -7,7 +7,6 @@ import {
   FileText,
   Maximize2,
   PanelLeftClose, 
-  PanelLeftOpen, 
   SquarePen, 
   History, 
   ChevronDown, 
@@ -440,30 +439,19 @@ export default function DocumentSidebar({
         <div className="flex flex-col items-center justify-between h-full py-3.5 w-full">
           {/* Top Section: System Logo + Feature Navigation Icons */}
           <div className="flex flex-col items-center w-full">
-            {/* Top Brand / Home: Click logo to go Home */}
+            {/* Top Brand / Expand: Click logo when collapsed to expand sidebar */}
             <button
               type="button"
-              onClick={() => onNavigate?.('home')}
+              onClick={() => onToggleCollapse?.()}
               className="relative group p-2 rounded-xl text-zinc-100 hover:bg-zinc-800/80 transition-all cursor-pointer flex items-center justify-center"
-              aria-label="ScholarsMate Home"
-              title="ScholarsMate Home (localhost/home)"
+              aria-label="Expand Sidebar"
+              title="Expand Sidebar"
             >
               <AppLogo className="h-6 w-6 text-zinc-100 group-hover:scale-110 transition-transform" />
               <span className="pointer-events-none absolute left-full top-1/2 -translate-y-1/2 ml-3 px-2.5 py-1.5 bg-zinc-900 border border-zinc-700/80 text-zinc-100 text-[12.5px] font-medium rounded-lg shadow-2xl whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity duration-150 z-50">
-                Home
+                Expand Sidebar
               </span>
             </button>
-
-            {onToggleCollapse && (
-              <button
-                type="button"
-                onClick={onToggleCollapse}
-                className="p-1 rounded text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800/60 transition-colors cursor-pointer mt-0.5"
-                title="Expand Sidebar"
-              >
-                <PanelLeftOpen className="h-3.5 w-3.5" />
-              </button>
-            )}
 
             {/* Feature Navigation Icons */}
             <div className="flex flex-col items-center gap-1.5 w-full px-2 mt-4">

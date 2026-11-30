@@ -35,7 +35,9 @@ import {
   getCurrentUser,
   getSavedBYOKConfig,
   saveBYOKConfig,
-  createWriterDocAPI
+  createWriterDocAPI,
+  listWriterDocsAPI,
+  updateWriterDocAPI
 } from './services/api';
 import { getSavedTheme, saveTheme, toggleTheme } from './theme/constants';
 import AnimatedThemeCanvas from './components/theme/AnimatedThemeCanvas';
@@ -184,6 +186,8 @@ return () => window.removeEventListener('keydown', handleKeyDown);
   const handleInsertIntoDraft = useCallback((text) => Boolean(writerPanelRef.current?.insertText(text)), []);
   const [isWriterFullscreen, setIsWriterFullscreen] = useState(false);
   const [openedWriterSessions, setOpenedWriterSessions] = useState(() => new Set());
+  const [dismissedWriterSessions, setDismissedWriterSessions] = useState(() => new Set());
+  const [writerDocs, setWriterDocs] = useState([]);
   const [isNewDocModalOpen, setIsNewDocModalOpen] = useState(false);
   const [newDocTitleInput, setNewDocTitleInput] = useState('');
   const [creatingNewDoc, setCreatingNewDoc] = useState(false);
@@ -243,6 +247,7 @@ return () => window.removeEventListener('keydown', handleKeyDown);
         ...(activeSessionId ? { session_id: activeSessionId } : {}),
       };
       const created = await createWriterDocAPI(payload);
+      setWriterDocs((prev) => [created, ...prev]);
       setIsNewDocModalOpen(false);
       setNewDocTitleInput('');
       setPendingWriterDocId(created.id);
@@ -286,8 +291,21 @@ return () => window.removeEventListener('keydown', handleKeyDown);
     setIsLitReviewFullscreen(false);
   };
 
+  const linkedWriterDoc = useMemo(
+    () => (activeSessionId ? writerDocs.find((d) => d.session_id === activeSessionId) || null : null),
+    [writerDocs, activeSessionId]
+  );
+
+  const handleOpenLinkedWriter = () => {
+    if (!isWriterOpen && linkedWriterDoc) {
+      setPendingWriterDocId(linkedWriterDoc.id);
+    }
+    handleToggleWriter();
+  };
+
   const handleDismissWriterBadge = () => {
     if (activeSessionId) {
+      setDismissedWriterSessions((prev) => new Set(prev).add(activeSessionId));
       setOpenedWriterSessions((prev) => {
         const next = new Set(prev);
         next.delete(activeSessionId);
@@ -347,6 +365,9 @@ return () => window.removeEventListener('keydown', handleKeyDown);
           setActiveSessionId(null);
         }
       }
+      listWriterDocsAPI()
+        .then((docsList) => setWriterDocs(Array.isArray(docsList) ? docsList : []))
+        .catch(() => {});
     } catch {
       // Graceful offline fallback
     }
@@ -675,6 +696,19 @@ return () => window.removeEventListener('keydown', handleKeyDown);
     if (isLitReviewOpen) {
       setLitReviewOpenSessions((prev) => new Set(prev).add(newSessionId));
       setIsLitReviewOpen(false);
+    }
+    if (isWriterOpen && pendingWriterDocId) {
+      const existingDoc = writerDocs.find((d) => d.id === pendingWriterDocId);
+      if (!existingDoc?.session_id) {
+        updateWriterDocAPI(pendingWriterDocId, { session_id: newSessionId })
+          .then((saved) => {
+            if (saved?.id) {
+              setWriterDocs((prev) => prev.map((d) => (d.id === saved.id ? { ...d, session_id: saved.session_id } : d)));
+            }
+          })
+          .catch(() => {});
+      }
+      setOpenedWriterSessions((prev) => new Set(prev).add(newSessionId));
     }
     await syncUserData();
   };
@@ -1160,8 +1194,14 @@ return (
               currentModel={currentModel}
               onModelChange={handleModelChange}
               onOpenSettings={() => setIsSettingsOpen(true)}
-              hasWriterButton={activeSessionId ? openedWriterSessions.has(activeSessionId) && !isWriterOpen : false}
-              onToggleWriter={handleToggleWriter}
+              hasWriterButton={Boolean(
+                activeSessionId &&
+                (linkedWriterDoc || openedWriterSessions.has(activeSessionId)) &&
+                !isWriterOpen &&
+                !dismissedWriterSessions.has(activeSessionId)
+              )}
+              writerDocTitle={linkedWriterDoc?.title || null}
+              onToggleWriter={handleOpenLinkedWriter}
               onDismissWriterBadge={handleDismissWriterBadge}
               isSplitScreen={Boolean(activePdf || isWriterOpen || isLitReviewPanelOpen)}
               targetMessageIndex={targetMessageIndex}

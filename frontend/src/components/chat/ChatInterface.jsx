@@ -82,6 +82,7 @@ export default function ChatInterface({
   onModelChange,
   onOpenSettings,
   hasWriterButton = false,
+  writerDocTitle = null,
   onToggleWriter,
   onDismissWriterBadge,
   isSplitScreen = false,
@@ -804,6 +805,7 @@ export default function ChatInterface({
         onExportTranscript={handleExportTranscript}
         onClearMessages={handleClearMessages}
         hasWriterButton={hasWriterButton}
+        writerDocTitle={writerDocTitle}
         onToggleWriter={onToggleWriter}
         onDismissWriterBadge={onDismissWriterBadge}
         onDocumentUploaded={onDocumentUploaded}

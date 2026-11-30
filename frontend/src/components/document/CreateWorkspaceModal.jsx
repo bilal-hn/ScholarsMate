@@ -30,6 +30,11 @@ export default function CreateWorkspaceModal({ isOpen, onClose, onWorkspaceCreat
   };
 
   const handleStartProcessing = async () => {
+    const trimmedName = workspaceName.trim();
+    if (!trimmedName) {
+      setError('Please enter a workspace name.');
+      return;
+    }
     if (files.length === 0) {
       setError('Please select at least one PDF paper or folder.');
       return;
@@ -39,14 +44,14 @@ export default function CreateWorkspaceModal({ isOpen, onClose, onWorkspaceCreat
     setError(null);
 
     try {
-      const response = await createWorkspace(files, workspaceName.trim() || null);
+      const response = await createWorkspace(files, trimmedName);
 
       if (onWorkspaceCreated) {
         await onWorkspaceCreated({
           workspace_id: response.workspace_id,
           session_id: response.session_id,
           id: response.workspace_id,
-          name: workspaceName.trim() || response.title,
+          name: trimmedName,
           documents: response.doc_names || files.map((f) => f.name),
           createdAt: new Date().toISOString(),
         });
@@ -79,13 +84,14 @@ export default function CreateWorkspaceModal({ isOpen, onClose, onWorkspaceCreat
           Upload PDF research papers or a directory to index into your workspace.
         </p>
 
-        {/* Optional Workspace Name Input */}
+        {/* Required Workspace Name Input */}
         <div className="mb-4">
           <label className="block text-[11px] font-medium text-zinc-400 mb-1">
-            Workspace Title <span className="text-zinc-600 font-normal">(Optional)</span>
+            Workspace Name <span className="text-rose-400">*</span>
           </label>
           <input
             type="text"
+            required
             placeholder="e.g. Sonar Recognition Survey"
             value={workspaceName}
             onChange={(e) => setWorkspaceName(e.target.value)}
@@ -145,7 +151,7 @@ export default function CreateWorkspaceModal({ isOpen, onClose, onWorkspaceCreat
         <button
           type="button"
           onClick={handleStartProcessing}
-          disabled={processing || files.length === 0}
+          disabled={processing || files.length === 0 || !workspaceName.trim()}
           className="w-full bg-amber-500 hover:bg-amber-400 disabled:bg-zinc-800 disabled:text-zinc-600 text-zinc-950 font-semibold py-2.5 rounded-xl flex items-center justify-center gap-2 transition-all cursor-pointer text-xs"
         >
           {processing ? (
