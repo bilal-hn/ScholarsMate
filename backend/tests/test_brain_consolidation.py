@@ -110,3 +110,54 @@ async def test_brain_consolidation_and_context_pull():
         assert "Titin kinase" in c2_context
 
     await engine.dispose()
+
+
+@pytest.mark.anyio
+async def test_brain_rag_pulls_relevant_global_and_cross_chat_memories():
+    engine = create_async_engine(TEST_DB_URL, echo=False)
+    async_session = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    user_id = "test_rag_user"
+    s_other = "chat_other"
+    s_cur = "chat_current"
+
+    async with async_session() as db:
+        db.add(User(id=user_id, email="rag@example.com"))
+        db.add_all([
+            ChatSession(id=s_other, title="Other Chat", user_id=user_id),
+            ChatSession(id=s_cur, title="Current Chat", user_id=user_id),
+        ])
+        await db.commit()
+
+        await crud.add_brain_memory(
+            db, user_id=user_id, thought="Prefers IEEE citations and concise bulleted summaries",
+            scope="global", category="preference", is_active=True,
+        )
+        await crud.add_brain_memory(
+            db, user_id=user_id, thought="Selected ResNet-50 baseline for chest X-ray classification",
+            scope="chat", category="decision", session_id=s_other, is_active=True,
+        )
+        await crud.add_brain_memory(
+            db, user_id=user_id, thought="Using PostgreSQL for billing ledger storage",
+            scope="chat", category="decision", session_id=s_other, is_active=True,
+        )
+        await crud.add_brain_memory(
+            db, user_id=user_id, thought="Evaluating batch size 32 on validation split",
+            scope="chat", category="decision", session_id=s_cur, is_active=True,
+        )
+
+        ctx = await build_brain_context(
+            db,
+            user_id=user_id,
+            session_id=s_cur,
+            query="How should we tune ResNet-50 batch size and format IEEE citations?",
+        )
+        assert "<workspace_blueprint>" in ctx
+        assert "Evaluating batch size 32" in ctx  # local
+        assert "ResNet-50 baseline" in ctx  # cross-chat pulled via RAG
+        assert "IEEE citations" in ctx  # global
+        assert "PostgreSQL for billing" not in ctx  # unrelated cross-chat excluded
+
+    await engine.dispose()

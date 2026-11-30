@@ -140,206 +140,149 @@ export default function ProfileSettingsModal({
     : 'Active Scholar';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in duration-150">
-      <div className="bg-zinc-900 border border-zinc-800 w-full max-w-lg rounded-2xl p-6 shadow-2xl space-y-5 text-zinc-100 font-sans max-h-[90vh] overflow-y-auto">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+      onClick={onClose}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-zinc-950 border border-zinc-800 w-full max-w-lg rounded-2xl p-5 shadow-2xl space-y-5 text-zinc-100 font-sans max-h-[90vh] overflow-y-auto"
+      >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-zinc-800 pb-4">
-          <div className="flex items-center gap-2.5">
-            <div className="h-8 w-8 rounded-xl bg-zinc-800 border border-zinc-700 flex items-center justify-center text-zinc-200">
-              <User className="h-4 w-4 stroke-[2]" />
-            </div>
-            <div>
-              <h2 className="text-sm font-semibold text-zinc-100">Profile & Settings</h2>
-              <p className="text-[11px] text-zinc-400">Manage your identity and research preferences</p>
-            </div>
+          <div>
+            <h2 className="text-sm font-semibold text-zinc-100">Profile &amp; settings</h2>
+            <p className="text-xs text-zinc-400 mt-0.5">Account, appearance, and research defaults</p>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="text-zinc-500 hover:text-zinc-300 p-1.5 rounded-lg hover:bg-zinc-800/60 transition-colors cursor-pointer"
+            className="text-zinc-400 hover:text-zinc-100 p-1.5 rounded-lg hover:bg-zinc-800 transition-colors cursor-pointer"
+            aria-label="Close"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        {/* User Card Overview */}
-        <div className="flex items-center gap-3.5 p-3.5 rounded-xl bg-zinc-950/60 border border-zinc-800/80">
+        {/* User Overview */}
+        <div className="flex items-center gap-3 p-3 rounded-xl bg-zinc-900/60 border border-zinc-800">
           <div
-            className="w-12 h-12 rounded-full flex items-center justify-center text-sm font-bold text-white shadow-md shrink-0"
+            className="w-10 h-10 rounded-full flex items-center justify-center text-xs font-semibold text-white shrink-0"
             style={{ backgroundColor: '#c34e00' }}
           >
             {getUserInitials(currentUser?.name || name)}
           </div>
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2">
-              <span className="text-sm font-semibold text-zinc-100 truncate">
+              <span className="text-sm font-medium text-zinc-100 truncate">
                 {currentUser?.name || 'Academic Scholar'}
               </span>
-              <span className="text-[10px] font-mono uppercase bg-zinc-800 text-zinc-300 border border-zinc-700 px-1.5 py-0.5 rounded">
+              <span className="text-[11px] text-zinc-400 font-mono">
                 Free
               </span>
             </div>
             <div className="text-xs text-zinc-400 truncate mt-0.5">
-              {currentUser?.email || 'Guest Session'}
+              {currentUser?.email || 'Guest session'}
             </div>
           </div>
         </div>
 
-        {/* Section 1: Display Name */}
+        {/* Display Name */}
         <form onSubmit={handleSaveName} className="space-y-2">
-          <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-            Display Name
+          <label className="text-xs font-medium text-zinc-300 block">
+            Display name
           </label>
           <div className="flex gap-2">
             <input
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Your full academic name..."
-              className="flex-1 bg-zinc-950/70 border border-zinc-800 rounded-xl px-3.5 py-2 text-xs text-zinc-100 focus:outline-none focus:border-zinc-500 transition-colors"
+              placeholder="Your name"
+              className="flex-1 bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2 text-xs text-zinc-100 focus:outline-none focus:border-zinc-600 transition-colors"
             />
             <button
               type="submit"
               disabled={savingName || !name.trim() || name.trim() === currentUser?.name}
-              className="bg-zinc-100 hover:bg-white disabled:opacity-40 disabled:hover:bg-zinc-100 text-zinc-950 font-semibold px-4 py-2 rounded-xl text-xs flex items-center gap-1.5 cursor-pointer transition-colors"
+              className="bg-zinc-100 hover:bg-white disabled:opacity-40 disabled:hover:bg-zinc-100 text-zinc-950 font-medium px-4 py-2 rounded-lg text-xs flex items-center gap-1.5 cursor-pointer transition-colors"
             >
               {savingName ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : nameSavedSuccess ? (
-                <Check className="h-3.5 w-3.5 stroke-[2.5]" />
+                <Check className="h-3.5 w-3.5" />
               ) : null}
-              <span>{savingName ? 'Saving...' : nameSavedSuccess ? 'Saved' : 'Save'}</span>
+              <span>{savingName ? 'Saving…' : nameSavedSuccess ? 'Saved' : 'Save'}</span>
             </button>
           </div>
 
           {nameSavedSuccess && (
-            <div className="flex items-center gap-1.5 text-[11px] text-emerald-400 pt-0.5">
-              <Check className="h-3.5 w-3.5 shrink-0" />
-              <span>Name updated successfully across the system.</span>
-            </div>
+            <p className="text-xs text-emerald-400 pt-0.5">Name updated.</p>
           )}
-
           {nameError && (
-            <div className="text-[11px] text-rose-400 pt-0.5">
-              {nameError}
-            </div>
+            <p className="text-xs text-rose-400 pt-0.5">{nameError}</p>
           )}
         </form>
 
-        {/* Section 2: Theme & Appearance (Dark, Light & Amber Mode) */}
-        <div className="space-y-2 pt-2 border-t border-zinc-800/80">
+        {/* Appearance */}
+        <div className="space-y-2 pt-3 border-t border-zinc-800">
           <div className="flex items-center justify-between">
-            <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-              Theme &amp; Appearance
-            </label>
-            <span className="text-[10.5px] font-mono text-[#8e8e93]">
-              {activeTheme === 'clarity' ? 'Daylight Light' : activeTheme === 'amber' ? 'Original Classic' : 'Obsidian Dark'}
+            <span className="text-xs font-medium text-zinc-300">Appearance</span>
+            <span className="text-xs text-zinc-500">
+              {activeTheme === 'clarity' ? 'Daylight light' : activeTheme === 'amber' ? 'Warm amber' : 'Obsidian dark'}
             </span>
           </div>
 
           <div className="grid grid-cols-3 gap-2">
-            {/* Dark Mode Card */}
-            <button
-              type="button"
-              onClick={() => handleSelectTheme('original')}
-              className={`flex items-center gap-2 p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-                activeTheme === 'original' || (!activeTheme || (activeTheme !== 'clarity' && activeTheme !== 'amber'))
-                  ? 'bg-zinc-800/90 border-[#8e8e93] text-white shadow-sm ring-1 ring-[#8e8e93]/50'
-                  : 'bg-zinc-950/60 border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-850'
-              }`}
-            >
-              <div className={`p-1.5 rounded-lg border shrink-0 ${
-                activeTheme === 'original' || (!activeTheme || (activeTheme !== 'clarity' && activeTheme !== 'amber'))
-                  ? 'bg-zinc-900 border-zinc-700 text-white'
-                  : 'bg-zinc-900 border-zinc-800 text-zinc-500'
-              }`}>
-                <Moon className="h-4 w-4" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="text-xs font-semibold leading-tight">Dark</div>
-                <div className="text-[10px] text-zinc-500 truncate mt-0.5">Obsidian slate</div>
-              </div>
-              {(activeTheme === 'original' || (!activeTheme || (activeTheme !== 'clarity' && activeTheme !== 'amber'))) && (
-                <Check className="h-3.5 w-3.5 text-zinc-100 shrink-0" />
-              )}
-            </button>
-
-            {/* Light Mode Card */}
-            <button
-              type="button"
-              onClick={() => handleSelectTheme('clarity')}
-              className={`flex items-center gap-2 p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-                activeTheme === 'clarity'
-                  ? 'bg-zinc-200 border-zinc-400 text-zinc-950 shadow-sm ring-1 ring-zinc-400'
-                  : 'bg-zinc-950/60 border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-850'
-              }`}
-            >
-              <div className={`p-1.5 rounded-lg border shrink-0 ${
-                activeTheme === 'clarity'
-                  ? 'bg-white border-zinc-300 text-zinc-900'
-                  : 'bg-zinc-900 border-zinc-800 text-zinc-500'
-              }`}>
-                <Sun className="h-4 w-4" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="text-xs font-semibold leading-tight">Light</div>
-                <div className="text-[10px] text-zinc-500 truncate mt-0.5">Studio daylight</div>
-              </div>
-              {activeTheme === 'clarity' && (
-                <Check className="h-3.5 w-3.5 text-zinc-950 shrink-0" />
-              )}
-            </button>
-
-            {/* Amber Mode Card (Original Classic Theme) */}
-            <button
-              type="button"
-              onClick={() => handleSelectTheme('amber')}
-              className={`flex items-center gap-2 p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-                activeTheme === 'amber'
-                  ? 'bg-[#e06c67]/15 border-[#e06c67] text-white shadow-sm ring-1 ring-[#e06c67]/50'
-                  : 'bg-zinc-950/60 border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-850'
-              }`}
-            >
-              <div className={`p-1.5 rounded-lg border shrink-0 ${
-                activeTheme === 'amber'
-                  ? 'bg-[#e06c67]/20 border-[#e06c67]/50 text-[#ea8282]'
-                  : 'bg-zinc-900 border-zinc-800 text-[#e06c67]/60'
-              }`}>
-                <Flame className="h-4 w-4" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="text-xs font-semibold leading-tight text-white">Amber</div>
-                <div className="text-[10px] text-zinc-400 truncate mt-0.5">Original classic</div>
-              </div>
-              {activeTheme === 'amber' && (
-                <Check className="h-3.5 w-3.5 text-[#ea8282] shrink-0" />
-              )}
-            </button>
+            {[
+              { id: 'original', label: 'Dark', sub: 'Obsidian', Icon: Moon },
+              { id: 'clarity', label: 'Light', sub: 'Daylight', Icon: Sun },
+              { id: 'amber', label: 'Amber', sub: 'Warm', Icon: Flame },
+            ].map(({ id, label, sub, Icon }) => {
+              const selected =
+                id === 'original'
+                  ? activeTheme === 'original' || (!activeTheme || (activeTheme !== 'clarity' && activeTheme !== 'amber'))
+                  : activeTheme === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => handleSelectTheme(id)}
+                  className={`flex items-center gap-2 p-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
+                    selected
+                      ? 'bg-zinc-900 border-zinc-600 text-zinc-100'
+                      : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
+                  }`}
+                >
+                  <Icon className="h-4 w-4 shrink-0 text-zinc-400" />
+                  <div className="flex-1 min-w-0">
+                    <div className="text-xs font-medium leading-tight">{label}</div>
+                    <div className="text-[11px] text-zinc-500 truncate mt-0.5">{sub}</div>
+                  </div>
+                  {selected && <Check className="h-3.5 w-3.5 text-zinc-200 shrink-0" />}
+                </button>
+              );
+            })}
           </div>
         </div>
 
-        {/* Section 3: Academic & Research Defaults */}
-        <div className="space-y-3 pt-2 border-t border-zinc-800/80">
+        {/* Academic Preferences */}
+        <div className="space-y-3 pt-3 border-t border-zinc-800">
           <div className="flex items-center justify-between">
-            <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-              Academic & Citation Preferences
-            </label>
+            <span className="text-xs font-medium text-zinc-300">Research defaults</span>
             {prefsSavedSuccess && (
-              <span className="text-[10px] text-emerald-400 flex items-center gap-1 font-mono">
-                <Check className="h-3 w-3" /> Auto-saved
+              <span className="text-xs text-emerald-400 flex items-center gap-1">
+                <Check className="h-3 w-3" /> Saved
               </span>
             )}
           </div>
 
-          {/* Citation Format */}
           <div className="space-y-1">
-            <label className="text-xs text-zinc-300 font-medium flex items-center gap-1.5">
-              <FileText className="h-3.5 w-3.5 text-zinc-400" />
-              Preferred Citation Format
+            <label className="text-xs text-zinc-400 block">
+              Citation format
             </label>
             <select
               value={preferences.citationStyle || 'APA 7th'}
               onChange={(e) => handlePreferenceChange('citationStyle', e.target.value)}
-              className="w-full bg-zinc-950/70 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-zinc-200 focus:outline-none focus:border-zinc-500 transition-colors cursor-pointer"
+              className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2 text-xs text-zinc-200 focus:outline-none focus:border-zinc-600 transition-colors cursor-pointer"
             >
               {CITATION_STYLES.map((c) => (
                 <option key={c.id} value={c.id} className="bg-zinc-900 text-zinc-200">
@@ -349,16 +292,14 @@ export default function ProfileSettingsModal({
             </select>
           </div>
 
-          {/* Research Discipline */}
           <div className="space-y-1">
-            <label className="text-xs text-zinc-300 font-medium flex items-center gap-1.5">
-              <BookOpen className="h-3.5 w-3.5 text-zinc-400" />
-              Primary Research Field
+            <label className="text-xs text-zinc-400 block">
+              Research field
             </label>
             <select
               value={preferences.academicField || ACADEMIC_FIELDS[0]}
               onChange={(e) => handlePreferenceChange('academicField', e.target.value)}
-              className="w-full bg-zinc-950/70 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-zinc-200 focus:outline-none focus:border-zinc-500 transition-colors cursor-pointer"
+              className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2 text-xs text-zinc-200 focus:outline-none focus:border-zinc-600 transition-colors cursor-pointer"
             >
               {ACADEMIC_FIELDS.map((field) => (
                 <option key={field} value={field} className="bg-zinc-900 text-zinc-200">
@@ -369,44 +310,33 @@ export default function ProfileSettingsModal({
           </div>
         </div>
 
-        {/* Section 3: Account & Session Info */}
-        <div className="space-y-2 pt-2 border-t border-zinc-800/80">
-          <label className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-            Account Status
-          </label>
-          <div className="grid grid-cols-2 gap-2 text-xs">
-            <div className="p-2.5 rounded-xl bg-zinc-950/40 border border-zinc-800/60 flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4 text-[var(--theme-accent-primary,#e06c67)] shrink-0" />
-              <div>
-                <div className="text-[10.5px] text-zinc-500">Tier</div>
-                <div className="font-semibold text-zinc-200">Free Scholar</div>
-              </div>
-            </div>
-            <div className="p-2.5 rounded-xl bg-zinc-950/40 border border-zinc-800/60 flex items-center gap-2">
-              <Calendar className="h-4 w-4 text-zinc-400 shrink-0" />
-              <div>
-                <div className="text-[10.5px] text-zinc-500">Member Since</div>
-                <div className="font-semibold text-zinc-200">{formattedDate}</div>
-              </div>
-            </div>
+        {/* Account Info */}
+        <div className="grid grid-cols-2 gap-2 pt-3 border-t border-zinc-800 text-xs">
+          <div className="p-2.5 rounded-xl bg-zinc-900/50 border border-zinc-800">
+            <div className="text-[11px] text-zinc-500">Plan</div>
+            <div className="font-medium text-zinc-200 mt-0.5">Free</div>
+          </div>
+          <div className="p-2.5 rounded-xl bg-zinc-900/50 border border-zinc-800">
+            <div className="text-[11px] text-zinc-500">Member since</div>
+            <div className="font-medium text-zinc-200 mt-0.5 tabular-nums">{formattedDate}</div>
           </div>
         </div>
 
-        {/* Bottom Actions: Log Out */}
-        <div className="pt-2 border-t border-zinc-800 flex items-center justify-between">
+        {/* Bottom Actions */}
+        <div className="pt-3 border-t border-zinc-800 flex items-center justify-between">
           <button
             type="button"
             onClick={handleLogoutClick}
-            className="flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 rounded-xl transition-colors cursor-pointer"
+            className="flex items-center gap-2 px-3 py-1.5 text-xs font-medium text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 rounded-lg transition-colors cursor-pointer"
           >
-            <LogOut className="h-4 w-4 stroke-[1.8]" />
-            <span>Log out of ScholarsMate</span>
+            <LogOut className="h-3.5 w-3.5" />
+            <span>Log out</span>
           </button>
 
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold rounded-xl transition-colors cursor-pointer"
+            className="px-3.5 py-1.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 text-xs font-medium rounded-lg transition-colors cursor-pointer"
           >
             Close
           </button>

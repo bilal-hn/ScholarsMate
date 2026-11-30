@@ -747,8 +747,8 @@ async def add_brain_memory(
     memory = BrainMemory(
         id=str(uuid.uuid4()),
         user_id=user_id,
-        workspace_id=workspace_id if scope == "workspace" else None,
-        session_id=session_id if scope == "workspace" else None,
+        workspace_id=workspace_id if scope != "global" else None,
+        session_id=session_id if scope != "global" else None,
         scope=scope,
         category=category,
         thought=clean_thought,

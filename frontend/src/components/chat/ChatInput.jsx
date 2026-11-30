@@ -24,6 +24,7 @@ import {
   Sparkles,
   Loader2,
   Image,
+  Brain,
 } from 'lucide-react';
 import { uploadFile, extractImageDataAPI } from '../../services/api';
 import QueryNavigator from './QueryNavigator';
@@ -83,7 +84,6 @@ export default function ChatInput({
   const [expandedInfoMode, setExpandedInfoMode] = useState(null);
   const [isMatrixMenuOpen, setIsMatrixMenuOpen] = useState(false);
   const [expandedProvider, setExpandedProvider] = useState(null);
-  const [isDeepSearchActive, setIsDeepSearchActive] = useState(false);
   
   const [localAttachedDocs, setLocalAttachedDocs] = useState([]);
   const effectiveAttachedDocs = attachedDocs !== undefined ? attachedDocs : localAttachedDocs;
@@ -100,6 +100,52 @@ export default function ChatInput({
   const [isAttachMenuOpen, setIsAttachMenuOpen] = useState(false);
   const attachMenuRef = useRef(null);
   const imageInputRef = useRef(null);
+
+  const [brainInjectEnabled, setBrainInjectEnabled] = useState(() => {
+    try {
+      return localStorage.getItem('brain_inject_enabled') !== 'false' && localStorage.getItem('brain_enabled') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  const [brainRecordingEnabled, setBrainRecordingEnabled] = useState(() => {
+    try {
+      return localStorage.getItem('brain_recording_enabled') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+
+  useEffect(() => {
+    const syncBrainFlags = () => {
+      try {
+        setBrainInjectEnabled(
+          localStorage.getItem('brain_inject_enabled') !== 'false' && localStorage.getItem('brain_enabled') !== 'false'
+        );
+        setBrainRecordingEnabled(localStorage.getItem('brain_recording_enabled') !== 'false');
+      } catch {
+        // storage unavailable
+      }
+    };
+    window.addEventListener('scholarsmate:brain-settings-changed', syncBrainFlags);
+    window.addEventListener('storage', syncBrainFlags);
+    return () => {
+      window.removeEventListener('scholarsmate:brain-settings-changed', syncBrainFlags);
+      window.removeEventListener('storage', syncBrainFlags);
+    };
+  }, []);
+
+  const handleToggleBrainInject = () => {
+    const next = !brainInjectEnabled;
+    setBrainInjectEnabled(next);
+    try {
+      localStorage.setItem('brain_inject_enabled', String(next));
+      localStorage.setItem('brain_enabled', String(next));
+    } catch {
+      // storage unavailable
+    }
+    window.dispatchEvent(new CustomEvent('scholarsmate:brain-settings-changed'));
+  };
 
   const [uploadingFiles, setUploadingFiles] = useState([]);
   const [uploadError, setUploadError] = useState(null);
@@ -1009,20 +1055,6 @@ export default function ChatInput({
               )}
             </div>
 
-            {/* Search Tool Toggle */}
-            <button
-              type="button"
-              onClick={() => setIsDeepSearchActive(!isDeepSearchActive)}
-              title={isDeepSearchActive ? "Deep Search Active" : "Deep Search Mode"}
-              className={`p-1 rounded-md transition-colors cursor-pointer ${
-                isDeepSearchActive
-                  ? 'text-amber-400 bg-amber-500/10 border border-amber-500/20'
-                  : 'text-zinc-500 hover:text-zinc-300 hover:bg-zinc-800/60'
-              }`}
-            >
-              <Search className="h-3 w-3" />
-            </button>
-
             {/* Hidden File Input for Paper Attachment (.pdf) */}
             <input
               ref={fileInputRef}
@@ -1063,6 +1095,35 @@ export default function ChatInput({
                 ) : (
                   <Plus className={`h-3 w-3 transition-transform duration-150 ${isAttachMenuOpen ? 'rotate-45 text-zinc-100' : ''}`} />
                 )}
+              </button>
+
+              {/* Small Brain Memory Toggle (mutes memory injection into queries while keeping recording active) */}
+              <button
+                type="button"
+                onClick={handleToggleBrainInject}
+                disabled={!brainRecordingEnabled}
+                aria-label={
+                  !brainRecordingEnabled
+                    ? 'Brain is paused in Brain settings'
+                    : brainInjectEnabled
+                    ? 'Disable Brain memory injection for queries'
+                    : 'Enable Brain memory injection for queries'
+                }
+                aria-pressed={brainRecordingEnabled && brainInjectEnabled}
+                title={
+                  !brainRecordingEnabled
+                    ? 'Brain is completely paused (re-enable in Brain window)'
+                    : brainInjectEnabled
+                    ? 'Brain active: injecting memories into queries (click to mute; still records)'
+                    : 'Brain muted for queries (still recording memories; click to enable)'
+                }
+                className={`p-1 rounded-md transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                  brainRecordingEnabled && brainInjectEnabled
+                    ? 'text-amber-400 bg-amber-500/10 hover:bg-amber-500/20'
+                    : 'text-zinc-500 hover:text-zinc-300 hover:bg-zinc-800/60'
+                }`}
+              >
+                <Brain className="h-3.5 w-3.5" />
               </button>
 
               {/* Popover Menu with the 2 Requested Options */}

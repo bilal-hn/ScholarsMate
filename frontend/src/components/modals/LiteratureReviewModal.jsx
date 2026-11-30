@@ -616,15 +616,14 @@ export default function LiteratureReviewModal({
         {/* ============================================================== */}
         {viewMode === 'config' && (
           <div className="flex-1 overflow-y-auto p-4 md:p-6">
-            <div className="max-w-2xl mx-auto space-y-6">
-              {/* Introduction Banner */}
-              <div className="bg-zinc-900/60 border border-zinc-800 rounded-xl p-4">
-                <h2 className="text-sm font-semibold text-zinc-100 flex items-center gap-2">
-                  <Sparkles className="h-4 w-4 text-amber-400" />
-                  <span>Synthesize Literature Review</span>
+            <div className="max-w-2xl mx-auto space-y-5">
+              {/* Header Note */}
+              <div className="pb-3 border-b border-zinc-800">
+                <h2 className="text-sm font-semibold text-zinc-100">
+                  New literature review
                 </h2>
-                <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
-                  Select research papers from your workspace, define an optional focus angle, and generate an academic monograph with publication-grade LaTeX typesetting.
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  Select papers from your workspace and customize the section structure.
                 </p>
               </div>
 
@@ -632,21 +631,21 @@ export default function LiteratureReviewModal({
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <span className="text-xs font-semibold text-zinc-200">Corpus Documents</span>
-                    <span className="text-[10px] text-zinc-400 bg-zinc-900 border border-zinc-800 rounded-full px-2 py-0.5 font-mono">
-                      {activePapers.length} of {normalizedDocList.length} selected
+                    <span className="text-xs font-medium text-zinc-200">Documents</span>
+                    <span className="text-xs text-zinc-500 font-mono tabular-nums">
+                      {activePapers.length}/{normalizedDocList.length}
                     </span>
                   </div>
                   {normalizedDocList.length > 0 && (
-                    <div className="flex items-center gap-2 text-[11px]">
+                    <div className="flex items-center gap-2 text-xs">
                       <button
                         type="button"
                         onClick={handleSelectAllPapers}
-                        className="text-amber-400 hover:text-amber-300 font-medium transition-colors cursor-pointer"
+                        className="text-zinc-300 hover:text-white font-medium transition-colors cursor-pointer"
                       >
                         Select all
                       </button>
-                      <span className="text-zinc-600">•</span>
+                      <span className="text-zinc-700">·</span>
                       <button
                         type="button"
                         onClick={handleClearPapers}
@@ -661,8 +660,8 @@ export default function LiteratureReviewModal({
                 <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
                   {normalizedDocList.length === 0 ? (
                     <div className="p-4 text-center border border-dashed border-zinc-800 rounded-xl bg-zinc-900/20">
-                      <p className="text-xs text-zinc-400">No documents found in workspace.</p>
-                      <p className="text-[11px] text-zinc-500 mt-0.5">Upload PDF documents to generate a literature review.</p>
+                      <p className="text-xs text-zinc-400">No documents in this workspace.</p>
+                      <p className="text-xs text-zinc-500 mt-0.5">Upload PDFs to generate a review.</p>
                     </div>
                   ) : (
                     normalizedDocList.map((docName, idx) => {
@@ -672,14 +671,14 @@ export default function LiteratureReviewModal({
                           key={idx}
                           type="button"
                           onClick={() => togglePaper(docName)}
-                          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs text-left transition-all cursor-pointer ${
+                          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs text-left transition-colors cursor-pointer border ${
                             selected
-                              ? 'bg-amber-500/10 border border-amber-500/40 text-zinc-100 font-medium shadow-xs'
-                              : 'bg-zinc-900/50 hover:bg-zinc-900 border border-zinc-800/80 text-zinc-400 hover:text-zinc-200'
+                              ? 'bg-zinc-900 border-zinc-600 text-zinc-100 font-medium'
+                              : 'bg-zinc-950 hover:bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200'
                           }`}
                         >
                           {selected ? (
-                            <CheckSquare className="h-4 w-4 text-amber-400 shrink-0" />
+                            <CheckSquare className="h-4 w-4 text-zinc-200 shrink-0" />
                           ) : (
                             <Square className="h-4 w-4 text-zinc-600 shrink-0" />
                           )}
@@ -693,32 +692,29 @@ export default function LiteratureReviewModal({
 
               {/* Section 2: Research Focus */}
               <div className="space-y-2">
-                <label className="text-xs font-semibold text-zinc-200 block">
-                  Research Focus <span className="text-zinc-500 font-normal">(optional)</span>
+                <label className="text-xs font-medium text-zinc-200 block">
+                  Focus <span className="text-zinc-500 font-normal">(optional)</span>
                 </label>
                 <textarea
-                  rows={3}
+                  rows={2}
                   value={researchFocus}
                   onChange={(e) => setResearchFocus(e.target.value)}
-                  placeholder="e.g. Compare physiological mechanisms, empirical methodologies, dosage variations, and critical contradictions across the selected literature."
-                  className="w-full bg-zinc-900/80 border border-zinc-800 hover:border-zinc-700 focus:border-amber-400/50 rounded-xl px-3.5 py-2.5 text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none transition-colors resize-none leading-relaxed"
+                  placeholder="Specific angle, comparison criteria, or question to emphasize"
+                  className="w-full bg-zinc-900 border border-zinc-800 focus:border-zinc-600 rounded-lg px-3 py-2 text-xs text-zinc-200 placeholder:text-zinc-500 focus:outline-none transition-colors resize-none leading-relaxed"
                 />
               </div>
 
               {/* Section 3: Headings */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-semibold text-zinc-200">Section Headings</span>
-                    <span className="text-[10px] text-zinc-500">(editable)</span>
-                  </div>
+                  <span className="text-xs font-medium text-zinc-200">Sections</span>
                   <button
                     type="button"
                     onClick={() => setCustomHeadings([...DEFAULT_HEADINGS])}
-                    className="flex items-center gap-1 text-[11px] text-zinc-400 hover:text-zinc-200 transition-colors cursor-pointer"
-                    title="Reset to default academic sections"
+                    className="flex items-center gap-1 text-xs text-zinc-400 hover:text-zinc-200 transition-colors cursor-pointer"
+                    title="Reset to default sections"
                   >
-                    <RotateCcw className="h-2.5 w-2.5" />
+                    <RotateCcw className="h-3 w-3" />
                     <span>Reset</span>
                   </button>
                 </div>
@@ -726,8 +722,7 @@ export default function LiteratureReviewModal({
                 <div className="space-y-2">
                   {customHeadings.map((heading, idx) => (
                     <div key={idx} className="flex items-center gap-2">
-                      <GripVertical className="h-3.5 w-3.5 text-zinc-600 shrink-0" />
-                      <span className="text-[11px] font-mono text-zinc-500 w-4 shrink-0">{idx + 1}.</span>
+                      <span className="text-xs font-mono text-zinc-500 w-5 shrink-0 tabular-nums">{idx + 1}.</span>
                       <input
                         type="text"
                         value={heading}
@@ -736,14 +731,11 @@ export default function LiteratureReviewModal({
                           updated[idx] = e.target.value;
                           setCustomHeadings(updated);
                         }}
-                        className="flex-1 text-xs bg-zinc-900/60 border border-zinc-800 hover:border-zinc-700 focus:border-amber-400/40 rounded-xl px-3 py-2 text-zinc-200 placeholder-zinc-600 focus:outline-none transition-colors"
+                        className="flex-1 text-xs bg-zinc-900 border border-zinc-800 focus:border-zinc-600 rounded-lg px-3 py-2 text-zinc-200 placeholder:text-zinc-600 focus:outline-none transition-colors"
                       />
                     </div>
                   ))}
                 </div>
-                <p className="text-[10px] text-zinc-500 mt-1">
-                  These define the analytical taxonomy and sections synthesized in your review.
-                </p>
               </div>
 
               {/* Generate Button */}

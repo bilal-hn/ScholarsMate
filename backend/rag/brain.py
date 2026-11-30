@@ -1,16 +1,17 @@
-"""Autonomous Brain memory engine: extracts durable facts and builds research memory context."""
+"""Autonomous Brain memory engine: extracts durable global & local facts and retrieves relevant context via RAG."""
 from __future__ import annotations
 
 import logging
+import math
+import re
 from difflib import SequenceMatcher
-from typing import Optional, Dict, List
+from typing import Optional, Dict, List, Tuple
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db.session import SessionLocal
 from backend.db import crud
 from backend.rag.runtime import (
     parse_json_object,
-    normalize_litellm_model_id,
     extract_reasoning_and_content,
     pick_brain_extraction_model,
 )
@@ -18,20 +19,14 @@ from backend.rag.runtime import (
 logger = logging.getLogger("scholarsmate.brain")
 
 # ---------------------------------------------------------------------------
-# Prompt: used for periodic batch consolidation (multi-turn window)
+# Prompt: used for periodic batch consolidation (every 5 turns)
 # ---------------------------------------------------------------------------
-BRAIN_BATCH_EXTRACTION_PROMPT = """You are the Workspace Research Blueprint Consolidation Engine for ScholarsMate.
-Analyze the following multi-turn research conversation window and extract 0 to 3 DURABLE project decisions, empirical parameters, or paper takeaways.
+BRAIN_BATCH_EXTRACTION_PROMPT = """You are the Memory Consolidation Engine for ScholarsMate.
+Analyze the following multi-turn research conversation window and extract 0 to 3 DURABLE takeaways.
 
-Focus strictly on:
-1. Methodological & Architectural Decisions: Baseline architectures, model selections, algorithm choices (e.g. "Selected ResNet-50 as baseline architecture").
-2. Datasets & Experimental Parameters: Specific datasets, benchmarks, evaluation splits, hyperparameters (e.g. "Using ImageNet-1k validation split with batch size 32").
-3. Explicit Constraints & Exclusions: Approaches, models, or techniques discarded or ruled out and why (e.g. "Excluded Vision Transformers due to 4GB VRAM latency constraints").
-4. Verified Document Findings: Concrete empirical takeaways, comparative metrics, or conclusions from papers agreed upon.
-
-Do NOT extract:
-- Personal profile trivia (university name, degree level, personal background, student year).
-- Generic conversational greetings or one-off document quotes.
+Classify each takeaway into one of two scopes:
+- "global": Long-term user preferences, research domain/focus, recurring methodology, or lasting personal workflow rules that apply across ALL future chats (e.g. "Prefers IEEE citations and concise bulleted summaries", "Researching federated learning privacy in medical imaging").
+- "chat": Decisions, experimental parameters, constraints, or paper findings specific to THIS conversation (e.g. "Selected ResNet-50 as baseline architecture", "Excluded Vision Transformers due to 4GB VRAM constraint").
 
 Recent Dialogue:
 {formatted_dialogue}
@@ -40,27 +35,31 @@ Existing Verified Memories (do NOT repeat or lightly rephrase these):
 {existing_thoughts}
 
 Instructions:
-- Only extract lasting, durable project facts. Discard one-off document questions or chit-chat.
-- If a new memory clearly UPDATES an existing one (e.g. hyperparameter or model choice changed), include the updated version — the system will supersede the old one automatically.
+- Only extract lasting, durable facts. Discard greetings, filler, or one-off questions.
+- If a new memory clearly UPDATES an existing one, include the updated version — the system will supersede the old one automatically.
 - If no durable facts appear in this window, return {{"memories": []}}.
 - Output MUST be valid JSON:
 {{
   "memories": [
     {{
-      "thought": "Clear declarative statement of project decision, parameter, or finding",
-      "scope": "workspace",
-      "category": "decision"
+      "thought": "Clear declarative statement of the memory",
+      "scope": "global",
+      "category": "preference"
     }}
   ]
 }}
-Valid scopes: "workspace".
-Valid categories: "decision", "finding", "constraint", "milestone".
+Valid scopes: "global", "chat".
+Valid categories: "decision", "finding", "constraint", "milestone", "preference", "insight", "directive".
 """
 
-# Categories recognized for workspace blueprint injection
+# Categories recognized for memory injection
 _VALID_BLUEPRINT_CATEGORIES = {
-    "decision", "finding", "constraint", "milestone", "insight", "directive", "preference", "profile"
+    "decision", "finding", "constraint", "milestone", "preference", "insight", "directive", "profile"
 }
+
+_STOPWORDS = frozenset({
+    "the", "a", "an", "and", "or", "for", "to", "of", "in", "on", "with", "is", "are", "was", "were", "it", "this", "that"
+})
 
 
 def _is_similar(a: str, b: str, threshold: float = 0.72) -> bool:
@@ -68,52 +67,135 @@ def _is_similar(a: str, b: str, threshold: float = 0.72) -> bool:
     return SequenceMatcher(None, a.lower(), b.lower()).ratio() >= threshold
 
 
+def _cosine_similarity(vec_a: List[float], vec_b: List[float]) -> float:
+    dot = sum(x * y for x, y in zip(vec_a, vec_b))
+    norm_a = math.sqrt(sum(x * x for x in vec_a))
+    norm_b = math.sqrt(sum(y * y for y in vec_b))
+    if norm_a == 0.0 or norm_b == 0.0:
+        return 0.0
+    return dot / (norm_a * norm_b)
+
+
+def _lexical_similarity(query: str, text: str) -> float:
+    q_tokens = {t for t in re.findall(r"[a-z0-9]+", query.lower()) if t not in _STOPWORDS and len(t) > 2}
+    t_tokens = {t for t in re.findall(r"[a-z0-9]+", text.lower()) if t not in _STOPWORDS and len(t) > 2}
+    if not q_tokens or not t_tokens:
+        return 0.0
+    return len(q_tokens & t_tokens) / math.sqrt(len(q_tokens) * len(t_tokens))
+
+
+def _rank_memories_by_query(query: str, memories: List) -> List[Tuple[float, object]]:
+    """Scores memories against `query` using the shared embedding model, with lexical fallback."""
+    if not memories or not query or not query.strip():
+        return [(1.0, m) for m in memories]
+
+    texts = [m.thought for m in memories if m.thought]
+    if not texts:
+        return []
+
+    try:
+        from backend.embeddings.vector_store import get_embedding_fn
+        embed_fn = get_embedding_fn()
+        vectors = embed_fn([query] + texts)
+        q_vec = list(vectors[0])
+        scored = []
+        idx = 1
+        for m in memories:
+            if not m.thought:
+                continue
+            score = _cosine_similarity(q_vec, list(vectors[idx]))
+            scored.append((score, m))
+            idx += 1
+        scored.sort(key=lambda pair: pair[0], reverse=True)
+        return scored
+    except Exception as e:
+        logger.debug(f"Memory embedding fallback to lexical match: {e}")
+        scored = [(_lexical_similarity(query, m.thought or ""), m) for m in memories if m.thought]
+        scored.sort(key=lambda pair: pair[0], reverse=True)
+        return scored
+
+
 async def build_brain_context(
     db: AsyncSession,
     user_id: str,
     workspace_id: Optional[str] = None,
-    session_id: Optional[str] = None
+    session_id: Optional[str] = None,
+    query: Optional[str] = None,
 ) -> str:
     """
-    Retrieves active workspace blueprint memories specifically assigned to or imported into
-    this chat session (or active workspace), formatting them into a clean <workspace_blueprint> block.
-
-    If no memories have been imported or active in this workspace, returns empty string to keep
-    the RAG prompt 100% clean and free of unnecessary tokens.
+    Retrieves active global (long-term), local (current chat), and relevant cross-chat
+    memories using semantic RAG ranking when `query` is provided.
+    Returns an empty string when no relevant memories exist.
     """
     if not user_id:
         return ""
 
     try:
-        memories = await crud.get_brain_memories(
-            db,
-            user_id=user_id,
-            workspace_id=workspace_id,
-            session_id=session_id,
-            active_only=True
-        )
+        if query and query.strip():
+            # Fetch across all user memories so global + local + cross-chat context pulling all work
+            memories = await crud.get_brain_memories(db, user_id=user_id, active_only=True)
+        else:
+            memories = await crud.get_brain_memories(
+                db,
+                user_id=user_id,
+                workspace_id=workspace_id,
+                session_id=session_id,
+                active_only=True,
+            )
     except Exception as e:
-        logger.warning(f"Failed to fetch workspace blueprint for user {user_id}: {e}")
+        logger.warning(f"Failed to fetch brain memories for user {user_id}: {e}")
         return ""
 
     if not memories:
         return ""
 
-    # Priority 1: Memories explicitly seeded/imported into this active session
-    session_specific = [m for m in memories if m.session_id == session_id and m.is_active]
+    if not query or not query.strip():
+        session_specific = [m for m in memories if m.session_id == session_id and m.is_active]
+        target_memories = session_specific if session_specific else [
+            m for m in memories
+            if m.is_active and (m.category in _VALID_BLUEPRINT_CATEGORIES or m.scope in ("workspace", "global", "chat"))
+        ]
+        if not target_memories:
+            return ""
+        lines = [f"- [{m.category.capitalize() if m.category else 'Note'}] {m.thought}" for m in target_memories[:5]]
+        return "<workspace_blueprint>\n" + "\n".join(lines) + "\n</workspace_blueprint>"
 
-    # Priority 2: Fall back to workspace-level active decisions if no session-specific seed exists
-    target_memories = session_specific if session_specific else [
+    # Partition into Global (long-term), Local (this chat), and Cross-chat (other chats)
+    global_mems = [m for m in memories if m.is_active and m.scope == "global"]
+    local_mems = [m for m in memories if m.is_active and session_id and m.session_id == session_id and m.scope != "global"]
+    cross_mems = [
         m for m in memories
-        if m.is_active and (m.category in _VALID_BLUEPRINT_CATEGORIES or m.scope in ("workspace", "global"))
+        if m.is_active and m.scope != "global" and (not session_id or m.session_id != session_id)
     ]
 
-    if not target_memories:
+    selected = []
+    seen_ids = set()
+
+    def _pick(pool, limit: int, min_score: float, tag_prefix: str):
+        ranked = _rank_memories_by_query(query, pool)
+        picked = 0
+        for score, mem in ranked:
+            if mem.id in seen_ids:
+                continue
+            if score < min_score and picked > 0:
+                continue
+            if score < min_score and tag_prefix == "Cross-Chat":
+                continue
+            seen_ids.add(mem.id)
+            cat = mem.category.capitalize() if mem.category else "Note"
+            selected.append(f"- [{tag_prefix} · {cat}] {mem.thought}")
+            picked += 1
+            if picked >= limit:
+                break
+
+    _pick(local_mems, limit=3, min_score=0.15, tag_prefix="Local")
+    _pick(global_mems, limit=2, min_score=0.18, tag_prefix="Global")
+    _pick(cross_mems, limit=2, min_score=0.25, tag_prefix="Cross-Chat")
+
+    if not selected:
         return ""
 
-    # Compact bullet format (~40–80 tokens) with backward-compatible tags
-    lines = [f"- [{m.category.capitalize() if m.category else 'Note'}] {m.thought}" for m in target_memories[:5]]
-    return "<workspace_blueprint>\n" + "\n".join(lines) + "\n</workspace_blueprint>"
+    return "<workspace_blueprint>\n" + "\n".join(selected[:6]) + "\n</workspace_blueprint>"
 
 
 async def consolidate_batch_memories_async(
@@ -203,7 +285,11 @@ async def consolidate_batch_memories_async(
                 if not thought or len(thought) < 6:
                     continue
 
-                scope = "workspace"
+                raw_scope = (mem.get("scope") or "chat").lower().strip()
+                scope = "global" if raw_scope == "global" else "chat"
+                target_session_id = None if scope == "global" else session_id
+                target_workspace_id = None if scope == "global" else workspace_id
+
                 category = mem.get("category", "decision").lower()
                 if category not in ("decision", "finding", "constraint", "milestone", "preference", "insight", "directive"):
                     category = "decision"
@@ -213,15 +299,14 @@ async def consolidate_batch_memories_async(
                 if thought.lower() in existing_thoughts_lower:
                     continue
 
-                # Category-scoped superseding: look for a similar memory in the same category
+                # Category-scoped superseding: look for a similar memory in the same category & scope
                 same_category = [
                     m for m in current_existing
-                    if m.category == category
+                    if m.category == category and m.scope == scope
                 ]
                 superseded = False
                 for existing_mem in same_category:
                     if _is_similar(thought, existing_mem.thought):
-                        # Overwrite — newer decision/parameter wins
                         await crud.update_brain_memory(
                             db=db,
                             memory_id=existing_mem.id,
@@ -230,7 +315,7 @@ async def consolidate_batch_memories_async(
                             is_active=True,
                         )
                         logger.info(
-                            f"[Brain] Updated workspace memory for {user_id}: [{category}] "
+                            f"[Brain] Updated {scope} memory for {user_id}: [{category}] "
                             f"'{existing_mem.thought}' → '{thought}'"
                         )
                         superseded = True
@@ -241,14 +326,14 @@ async def consolidate_batch_memories_async(
                         db=db,
                         user_id=user_id,
                         thought=thought,
-                        scope="workspace",
+                        scope=scope,
                         category=category,
-                        workspace_id=workspace_id,
-                        session_id=session_id,
+                        workspace_id=target_workspace_id,
+                        session_id=target_session_id,
                         is_active=True,
                     )
                     logger.info(
-                        f"[Brain] Learned new workspace decision for {user_id}: [{category}] {thought}"
+                        f"[Brain] Learned new {scope} memory for {user_id}: [{category}] {thought}"
                     )
 
     except Exception as e:

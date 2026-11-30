@@ -949,11 +949,20 @@ async def query_rag(
                 for msg in (request.chat_history or [])
             ]
 
-        brain_context = await build_brain_context(
-            db, 
-            user_id=current_user.id, 
-            workspace_id=effective_workspace_id,
-            session_id=session_id
+        inject_brain = (
+            getattr(request, "brain_enabled", True)
+            and getattr(request, "brain_recording_enabled", True)
+        )
+        brain_context = (
+            await build_brain_context(
+                db,
+                user_id=current_user.id,
+                workspace_id=effective_workspace_id,
+                session_id=session_id,
+                query=request.query,
+            )
+            if inject_brain
+            else ""
         )
 
         # 5. Generate answer via RAG Pipeline (with mode lens + Brain context + FR-11 instant summary cache hit)
@@ -1056,19 +1065,15 @@ async def query_rag(
                 meta=telemetry_meta,
             )
 
-        # 7. Periodic Brain Memory Consolidation
+        # 7. Periodic Brain Memory Consolidation (every 5 queries to avoid unnecessary LLM calls)
         # db_messages was fetched BEFORE saving this turn, so +2 accounts for
         # the user message and bot message just committed above.
-        # Turn number = (total messages) / 2, 1-indexed.
         total_messages_after = len(db_messages) + 2
         turn_number = total_messages_after // 2  # integer division: 2 msgs = turn 1
-        has_grounded_findings = bool(result.get("sources_used")) and len(result.get("sources_used", [])) > 0
-        is_brain_sync_turn = (
-            (turn_number in (2, 3, 5))
-            or (turn_number > 5 and turn_number % 3 == 0)
-            or (has_grounded_findings and turn_number >= 2)
-        )
-        if is_brain_sync_turn and getattr(request, 'brain_enabled', True) and not regen_bot_msg:
+        is_brain_sync_turn = turn_number > 0 and turn_number % 5 == 0
+        # Recording continues even when query injection (brain_enabled) is muted,
+        # unless the user completely paused recording in the Brain window.
+        if is_brain_sync_turn and getattr(request, 'brain_recording_enabled', True) and not regen_bot_msg:
             # Pass the last 10 raw messages (5 turns) as the consolidation window
             recent_window_msgs = db_messages[-8:]  # fetch before-save slice
             # Append the current turn manually since it's already committed

@@ -42,6 +42,10 @@ class QueryRequest(BaseModel):
         default=True,
         json_schema_extra={"example": True}
     )
+    brain_recording_enabled: Optional[bool] = Field(
+        default=True,
+        json_schema_extra={"example": True}
+    )
     workspace_id: Optional[str] = Field(
         default=None,
         json_schema_extra={"example": "123e4567-e89b-12d3-a456-426614174000"}

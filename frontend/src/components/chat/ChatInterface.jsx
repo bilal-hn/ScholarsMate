@@ -826,30 +826,35 @@ export default function ChatInterface({
 
       {/* Workspace Sister Chats Context Points Pull Modal */}
       {isContextModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl max-w-lg w-full p-5 shadow-2xl relative text-zinc-100 flex flex-col max-h-[85vh]">
+        <div
+          className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
+          onClick={() => setIsContextModalOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-zinc-950 border border-zinc-800 rounded-2xl max-w-lg w-full p-5 shadow-2xl relative text-zinc-100 flex flex-col max-h-[85vh]"
+          >
             <div className="flex items-center justify-between pb-3 border-b border-zinc-800">
-              <div className="flex items-center gap-2">
-                <Sparkles className="h-4 w-4 text-amber-400" />
-                <h3 className="text-sm font-bold text-zinc-100">
-                  Pull Blueprint Takeaways from Prior Chats
+              <div>
+                <h3 className="text-sm font-semibold text-zinc-100">
+                  Pull memories from prior chats
                 </h3>
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  Choose takeaways from other chats in this workspace to add to this conversation.
+                </p>
               </div>
               <button
                 type="button"
                 onClick={() => setIsContextModalOpen(false)}
-                className="text-zinc-500 hover:text-zinc-200 cursor-pointer"
+                className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 cursor-pointer transition-colors"
+                aria-label="Close"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <p className="text-xs text-zinc-400 mt-2 mb-3">
-              Select verified project decisions, empirical parameters, and findings discovered in other chats of this workspace to pull into this conversation. (Zero token cost)
-            </p>
-
-            <div className="flex items-center justify-between text-xs text-zinc-400 mb-2 px-1">
-              <span>{selectedContextIds.size} of {availableContextPoints.length} selected</span>
+            <div className="flex items-center justify-between text-xs text-zinc-400 mt-3 mb-2">
+              <span className="font-mono tabular-nums">{selectedContextIds.size} of {availableContextPoints.length} selected</span>
               <button
                 type="button"
                 onClick={() => {
@@ -859,15 +864,16 @@ export default function ChatInterface({
                     setSelectedContextIds(new Set(availableContextPoints.map((p) => p.id)));
                   }
                 }}
-                className="text-amber-400 hover:text-amber-300 font-medium text-[11.5px] cursor-pointer"
+                className="text-zinc-300 hover:text-white font-medium text-xs cursor-pointer transition-colors"
               >
-                {selectedContextIds.size === availableContextPoints.length ? 'Deselect All' : 'Select All'}
+                {selectedContextIds.size === availableContextPoints.length ? 'Deselect all' : 'Select all'}
               </button>
             </div>
 
             <div className="flex-1 overflow-y-auto space-y-2 pr-1 max-h-[45vh]">
               {availableContextPoints.map((pt) => {
                 const isSelected = selectedContextIds.has(pt.id);
+                const categoryLabel = (pt.category || 'insight').charAt(0).toUpperCase() + (pt.category || 'insight').slice(1).toLowerCase();
                 return (
                   <div
                     key={pt.id}
@@ -877,10 +883,10 @@ export default function ChatInterface({
                       else next.add(pt.id);
                       setSelectedContextIds(next);
                     }}
-                    className={`p-2.5 rounded-xl border text-xs cursor-pointer transition-all flex items-start gap-2.5 ${
+                    className={`p-3 rounded-xl border text-xs cursor-pointer transition-colors flex items-start gap-3 ${
                       isSelected
-                        ? 'bg-amber-500/10 border-amber-500/30 text-zinc-200'
-                        : 'bg-zinc-950/60 border-zinc-800 text-zinc-400 hover:border-zinc-700'
+                        ? 'bg-zinc-900 border-zinc-600 text-zinc-100'
+                        : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:border-zinc-700'
                     }`}
                   >
                     <input
@@ -890,17 +896,16 @@ export default function ChatInterface({
                       className="mt-0.5 accent-amber-500 rounded cursor-pointer"
                     />
                     <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 mb-1">
-                        <span className="text-[10px] font-semibold uppercase px-1.5 py-0.2 rounded bg-zinc-800 text-zinc-400">
-                          {pt.category || 'INSIGHT'}
-                        </span>
+                      <div className="flex items-center gap-1.5 mb-1 text-[11px] text-zinc-500">
+                        <span className="text-zinc-300 font-medium">{categoryLabel}</span>
                         {pt.session_title && (
-                          <span className="text-[10px] text-zinc-500 truncate">
-                            from {pt.session_title}
-                          </span>
+                          <>
+                            <span>·</span>
+                            <span className="truncate">{pt.session_title}</span>
+                          </>
                         )}
                       </div>
-                      <p className="text-[12.5px] text-zinc-200 leading-relaxed select-text">
+                      <p className="text-xs text-zinc-200 leading-relaxed select-text">
                         {pt.thought}
                       </p>
                     </div>
@@ -913,7 +918,7 @@ export default function ChatInterface({
               <button
                 type="button"
                 onClick={() => setIsContextModalOpen(false)}
-                className="px-3 py-1.5 rounded-xl border border-zinc-700 text-xs text-zinc-300 hover:bg-zinc-800 cursor-pointer"
+                className="px-3 py-1.5 rounded-lg border border-zinc-800 text-xs text-zinc-300 hover:bg-zinc-800 cursor-pointer transition-colors"
               >
                 Cancel
               </button>
@@ -921,7 +926,7 @@ export default function ChatInterface({
                 type="button"
                 disabled={isImportingContext || selectedContextIds.size === 0}
                 onClick={handleImportContextPoints}
-                className="px-4 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:bg-zinc-800 disabled:text-zinc-600 text-zinc-950 font-semibold text-xs flex items-center gap-1.5 cursor-pointer"
+                className="px-4 py-1.5 rounded-lg bg-zinc-100 hover:bg-white disabled:bg-zinc-800 disabled:text-zinc-600 text-zinc-950 font-medium text-xs flex items-center gap-1.5 cursor-pointer transition-colors"
               >
                 {isImportingContext && <Loader2 className="h-3 w-3 animate-spin" />}
                 <span>Pull Selected ({selectedContextIds.size})</span>

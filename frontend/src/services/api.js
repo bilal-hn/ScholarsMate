@@ -868,9 +868,17 @@ export const sendQuery = async (
     throw new Error('No active model selected. Please add an API key in Settings first.');
   }
 
-  // Read Brain enabled state from localStorage (set by BrainModal toggle)
-  let brainEnabled = true;
-  try { brainEnabled = localStorage.getItem('brain_enabled') !== 'false'; } catch {}
+  // Read Brain toggles from localStorage:
+  // - brain_inject_enabled: chat input icon (mutes injection into queries, keeps recording)
+  // - brain_recording_enabled: Brain window master switch (stops recording & injection)
+  let brainInjectEnabled = true;
+  let brainRecordingEnabled = true;
+  try {
+    brainInjectEnabled = localStorage.getItem('brain_inject_enabled') !== 'false' && localStorage.getItem('brain_enabled') !== 'false';
+    brainRecordingEnabled = localStorage.getItem('brain_recording_enabled') !== 'false';
+  } catch {
+    // storage unavailable
+  }
 
   try {
     const response = await apiClient.post('/query', {
@@ -885,7 +893,8 @@ export const sendQuery = async (
       mode: mode || 'research',
       custom_prompt_directive: customPromptDirective || null,
       attached_images: attachedImages && attachedImages.length > 0 ? attachedImages : null,
-      brain_enabled: brainEnabled,
+      brain_enabled: brainRecordingEnabled && brainInjectEnabled,
+      brain_recording_enabled: brainRecordingEnabled,
       regenerate_message_id: options.regenerateId || null,
     }, { signal: options.signal });
     return response.data;
