@@ -48,7 +48,7 @@ async def test_writer_doc_round_trip(client):
 
     listed = (await client.get("/api/writer/docs", headers=h)).json()
     assert len(listed) == 1 and listed[0]["id"] == doc["id"]
-    assert set(listed[0]) == {"id", "title", "created_at", "updated_at"}  # no content in the list
+    assert set(listed[0]) == {"id", "title", "session_id", "created_at", "updated_at"}  # no content in the list
 
     got = (await client.get(f"/api/writer/docs/{doc['id']}", headers=h)).json()
     assert got["content_html"] == "<p>hi</p>"
@@ -117,4 +117,20 @@ async def test_writer_doc_per_user_cap_is_409(client, monkeypatch):
     assert r.status_code == 409 and "at most 2" in r.json()["detail"]
     assert (await client.post("/api/writer/docs", headers=b, json={})).status_code == 201  # per user
     docs = (await client.get("/api/writer/docs", headers=a)).json()
-    assert len(docs) == 2 and all(set(d) == {"id", "title", "created_at", "updated_at"} for d in docs)
+    assert len(docs) == 2 and all(set(d) == {"id", "title", "session_id", "created_at", "updated_at"} for d in docs)
+
+
+async def test_writer_doc_session_id_is_owner_scoped(client):
+    a, b = _user(), _user()
+    s_a = (await client.post("/api/sessions", headers=a, json={"title": "Chat A"})).json()["id"]
+    s_b = (await client.post("/api/sessions", headers=b, json={"title": "Chat B"})).json()["id"]
+
+    # Own session_id is persisted and returned in list + get
+    doc = (await client.post("/api/writer/docs", headers=a, json={"title": "Linked", "session_id": s_a})).json()
+    assert doc["session_id"] == s_a
+    listed = (await client.get("/api/writer/docs", headers=a)).json()
+    assert listed[0]["session_id"] == s_a
+
+    # Another user's session_id is ignored (never leaked or linked)
+    cross = (await client.post("/api/writer/docs", headers=a, json={"title": "Cross", "session_id": s_b})).json()
+    assert cross["session_id"] is None

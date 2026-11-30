@@ -1,5 +1,17 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
-import { ArrowLeft, FileText, ListTree, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import {
+  ArrowLeft,
+  FileText,
+  LayoutGrid,
+  ListTree,
+  MessageSquare,
+  MessageSquarePlus,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
 import DocumentWriter from './DocumentWriter';
 import ErrorBoundary from '../common/ErrorBoundary';
 import { saveQueue, sourceKeyOf } from './saveQueue';
@@ -31,19 +43,33 @@ const writeLastDoc = (id) => {
 
 const byUpdatedDesc = (a, b) => (b.updated_at || '').localeCompare(a.updated_at || '');
 
+const formatShortDate = (iso) => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+};
+
 /**
- * /writer: the user's standalone documents on the left, DocumentWriter for the open one.
+ * /documentwriter: supports both the full-screen Documents gallery ("Open Existing")
+ * and the full-screen DocumentWriter editor with chat-switching controls.
  */
 export default function WriterHome({
   onNavigate,
+  initialMode = 'gallery',
+  initialDocId = null,
+  sessions = [],
+  onOpenInChat,
   documents = [],
   currentModel = '',
   onOpenPdfViewer,
 }) {
+  const [viewMode, setViewMode] = useState(initialMode); // 'gallery' | 'editor'
+  const [searchQuery, setSearchQuery] = useState('');
   const [docs, setDocs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [openId, setOpenId] = useState(null);
+  const [openId, setOpenId] = useState(initialDocId);
   const [renamingId, setRenamingId] = useState(null);
   const [renameValue, setRenameValue] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
@@ -52,13 +78,20 @@ export default function WriterHome({
   const [focusReq, setFocusReq] = useState(null);
   const [headings, setHeadings] = useState([]); // outline of the open document
   const [newDocId, setNewDocId] = useState(null); // a doc just created: focus its title
-  const [creating, setCreating] = useState(false); // a New is in flight: a double click must not make two docs
-  const [renamed, setRenamed] = useState(null); // { id, title } of the last sidebar rename, pushed into the open editor
+  const [creating, setCreating] = useState(false);
+  const [renamed, setRenamed] = useState(null);
   const scrollToHeadingRef = useRef(null);
   const cancelRef = useRef(false);
   const asideRef = useRef(null);
 
-  // Focus a control by selector once the DOM has updated.
+  const sessionMap = useMemo(() => {
+    const map = new Map();
+    for (const s of sessions || []) {
+      if (s?.id) map.set(s.id, s);
+    }
+    return map;
+  }, [sessions]);
+
   useEffect(() => {
     if (focusReq) asideRef.current?.querySelector(focusReq.sel)?.focus();
   }, [focusReq]);
@@ -80,8 +113,9 @@ export default function WriterHome({
         if (!alive) return;
         const sorted = [...(Array.isArray(list) ? list : [])].sort(byUpdatedDesc);
         setDocs(sorted);
+        const preferred = initialDocId && sorted.find((d) => d.id === initialDocId);
         const last = readLastDoc();
-        const initial = sorted.find((d) => d.id === last) || sorted[0] || null;
+        const initial = preferred || sorted.find((d) => d.id === last) || sorted[0] || null;
         setOpenId(initial ? initial.id : null);
         if (initial) writeLastDoc(initial.id);
       } catch {
@@ -93,7 +127,7 @@ export default function WriterHome({
     return () => {
       alive = false;
     };
-  }, [listNonce]);
+  }, [listNonce, initialDocId]);
 
   const handleNew = async () => {
     if (creating) return;
@@ -104,8 +138,8 @@ export default function WriterHome({
       setDocs((prev) => [doc, ...prev].sort(byUpdatedDesc));
       setNewDocId(doc.id);
       selectDoc(doc.id);
+      setViewMode('editor');
     } catch (err) {
-      // e.g. the 409 when the document cap is reached carries its own explanation
       const detail = err?.response?.data?.detail;
       setError(typeof detail === 'string' && detail ? detail : 'Could not create a document.');
     } finally {
@@ -113,7 +147,6 @@ export default function WriterHome({
     }
   };
 
-  // Stable: DocumentWriter lists it as an autosave dependency.
   const handleSaved = useCallback((saved) => {
     if (!saved?.id) return;
     setDocs((prev) =>
@@ -123,7 +156,6 @@ export default function WriterHome({
     );
   }, []);
 
-  // Stable: DocumentWriter lists it as an effect dependency.
   const handleOutlineReady = useCallback((fn) => {
     scrollToHeadingRef.current = fn;
   }, []);
@@ -139,14 +171,14 @@ export default function WriterHome({
     if (cancelRef.current || !renamingId) return;
     const id = renamingId;
     const title = renameValue.trim();
-    cancelRef.current = true; // Enter then blur must not commit twice
+    cancelRef.current = true;
     setRenamingId(null);
     const current = docs.find((d) => d.id === id);
     if (!id || !title || title === current?.title) return;
     try {
       const saved = await updateWriterDocAPI(id, { title });
       handleSaved(saved);
-      saveQueue.retitle(sourceKeyOf('doc', id), saved.title); // a parked snapshot must not revert it
+      saveQueue.retitle(sourceKeyOf('doc', id), saved.title);
       setRenamed({ id, title: saved.title });
     } catch {
       setError('Could not rename the document.');
@@ -157,7 +189,7 @@ export default function WriterHome({
     setConfirmDeleteId(null);
     try {
       await deleteWriterDocAPI(id);
-      saveQueue.discard(sourceKeyOf('doc', id)); // floor = current seq: queued older saves are dropped, and a reused id (SQLite) still saves
+      saveQueue.discard(sourceKeyOf('doc', id));
       const idx = docs.findIndex((d) => d.id === id);
       const rest = docs.filter((d) => d.id !== id);
       const next = rest[Math.min(idx, rest.length - 1)];
@@ -169,18 +201,221 @@ export default function WriterHome({
     }
   };
 
+  const filteredDocs = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return docs;
+    return docs.filter((d) => {
+      const title = (d.title || 'Untitled Document').toLowerCase();
+      const chatTitle = (sessionMap.get(d.session_id)?.title || '').toLowerCase();
+      return title.includes(q) || chatTitle.includes(q);
+    });
+  }, [docs, searchQuery, sessionMap]);
+
+  const openDoc = useMemo(() => docs.find((d) => d.id === openId) || null, [docs, openId]);
+  const linkedChat = openDoc?.session_id ? sessionMap.get(openDoc.session_id) : null;
+
+  // --------------------------------------------------------------------------
+  // GALLERY VIEW ("Open Existing" — dark card grid)
+  // --------------------------------------------------------------------------
+  if (viewMode === 'gallery') {
+    return (
+      <div className="flex flex-col flex-1 min-h-0 w-full bg-zinc-950 text-zinc-200">
+        <header className="shrink-0 px-6 py-4 border-b border-zinc-800/80 bg-zinc-950/90 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => onNavigate?.('chat')}
+              className="p-2 rounded-xl text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/80 transition-colors cursor-pointer"
+              aria-label="Back to chat"
+              title="Back to chat"
+            >
+              <ArrowLeft className="h-4 w-4" />
+            </button>
+            <div>
+              <h1 className="text-lg font-semibold text-zinc-100 tracking-tight">Documents</h1>
+              <p className="text-xs text-zinc-500">
+                {docs.length} {docs.length === 1 ? 'document' : 'documents'} · Rich Document (PDF &amp; Word exportable)
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <div className="relative">
+              <Search className="h-3.5 w-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search documents or chats..."
+                aria-label="Search documents"
+                className="w-60 pl-8 pr-3 py-1.5 rounded-xl bg-zinc-900 border border-zinc-800 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-amber-500/60"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={handleNew}
+              disabled={creating}
+              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-medium bg-amber-500/15 text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>New Document</span>
+            </button>
+          </div>
+        </header>
+
+        <div className="flex-1 overflow-y-auto p-6">
+          {(error || listError) && (
+            <div role="alert" className="mb-4 px-4 py-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-300 flex items-center justify-between">
+              <span>{listError ? 'Could not load your documents.' : error}</span>
+              {listError && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLoading(true);
+                    setListError(false);
+                    setListNonce((n) => n + 1);
+                  }}
+                  className="px-2 py-1 rounded-lg bg-zinc-800 text-zinc-100 hover:bg-zinc-700 cursor-pointer"
+                >
+                  Retry
+                </button>
+              )}
+            </div>
+          )}
+
+          {loading ? (
+            <div className="flex items-center justify-center h-64 text-sm text-zinc-500">Loading documents...</div>
+          ) : filteredDocs.length === 0 ? (
+            <div className="flex flex-col items-center justify-center h-64 gap-3 text-center">
+              <FileText className="h-10 w-10 text-zinc-700" />
+              <p className="text-sm text-zinc-400">
+                {searchQuery.trim() ? 'No documents match your search.' : 'No documents created yet.'}
+              </p>
+              {!searchQuery.trim() && (
+                <button
+                  type="button"
+                  onClick={handleNew}
+                  disabled={creating}
+                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium bg-amber-500/15 text-amber-300 border border-amber-500/30 hover:bg-amber-500/25 transition-colors cursor-pointer"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>Create your first document</span>
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 max-w-6xl mx-auto">
+              {filteredDocs.map((doc) => {
+                const label = doc.title || 'Untitled Document';
+                const chat = doc.session_id ? sessionMap.get(doc.session_id) : null;
+                return (
+                  <div
+                    key={doc.id}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => {
+                      selectDoc(doc.id);
+                      setViewMode('editor');
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        selectDoc(doc.id);
+                        setViewMode('editor');
+                      }
+                    }}
+                    className="group relative rounded-2xl bg-zinc-900/80 border border-zinc-800 hover:border-zinc-600 hover:bg-zinc-900 transition-all cursor-pointer flex flex-col h-52 p-3.5 shadow-lg"
+                  >
+                    {/* Card Header: small format icon + title + delete */}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <FileText className="h-3.5 w-3.5 text-sky-400 shrink-0" />
+                        <span className="text-xs font-medium text-zinc-200 truncate" title={label}>
+                          {label}
+                        </span>
+                      </div>
+
+                      {confirmDeleteId === doc.id ? (
+                        <div
+                          className="flex items-center gap-1 shrink-0"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handleDelete(doc.id)}
+                            className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-red-500/20 text-red-300 border border-red-500/40 hover:bg-red-500/30 cursor-pointer"
+                          >
+                            Delete
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="p-0.5 text-zinc-400 hover:text-zinc-100 cursor-pointer"
+                            aria-label="Cancel delete"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setConfirmDeleteId(doc.id);
+                          }}
+                          className="opacity-0 group-hover:opacity-100 p-1 rounded-lg text-zinc-500 hover:text-red-400 hover:bg-zinc-800 transition-all cursor-pointer shrink-0"
+                          aria-label={`Delete ${label}`}
+                          title="Delete document"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Card Center: Large Stylized Rich Document Icon */}
+                    <div className="flex-1 flex items-center justify-center">
+                      <div className="w-14 h-16 rounded-xl bg-sky-500/10 border border-sky-500/25 flex flex-col items-center justify-center gap-1 group-hover:scale-105 transition-transform">
+                        <FileText className="h-7 w-7 text-sky-400" />
+                        <span className="text-[9px] font-bold tracking-wider uppercase text-sky-300/90">
+                          DOC
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Card Footer: linked chat & updated date */}
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-zinc-800/70 text-[11px] text-zinc-500">
+                      <span className="flex items-center gap-1 truncate" title={chat ? `Chat: ${chat.title}` : 'Standalone document'}>
+                        <MessageSquare className="h-3 w-3 shrink-0 text-zinc-500" />
+                        <span className="truncate">{chat ? chat.title : 'Standalone'}</span>
+                      </span>
+                      <span className="shrink-0">{formatShortDate(doc.updated_at)}</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // --------------------------------------------------------------------------
+  // FULLSCREEN EDITOR VIEW (localhost/documentwriter)
+  // --------------------------------------------------------------------------
   return (
     <div className="flex flex-1 min-h-0 w-full bg-zinc-950 text-zinc-200">
       <aside ref={asideRef} className="w-64 shrink-0 border-r border-zinc-800 bg-zinc-900 flex flex-col min-h-0" aria-label="Documents">
         <div className="px-3 py-3 border-b border-zinc-800 flex items-center gap-2">
           <button
             type="button"
-            onClick={() => onNavigate?.('chat')}
+            onClick={() => setViewMode('gallery')}
             className="p-1.5 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition-colors cursor-pointer"
-            aria-label="Back to chat"
-            title="Back to chat"
+            aria-label="All documents"
+            title="All documents"
           >
-            <ArrowLeft className="h-4 w-4" />
+            <LayoutGrid className="h-4 w-4" />
           </button>
           <span className="text-sm font-semibold text-zinc-100 flex-1">Documents</span>
           <button
@@ -343,6 +578,50 @@ export default function WriterHome({
       </aside>
 
       <main className="flex-1 min-w-0 min-h-0 flex flex-col">
+        {/* Chat-link & mode bar in fullscreen Document Writer */}
+        {openDoc && (
+          <div className="shrink-0 px-4 py-2 bg-zinc-900/90 border-b border-zinc-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              <button
+                type="button"
+                onClick={() => setViewMode('gallery')}
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-800/80 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-zinc-700/70 transition-colors cursor-pointer"
+              >
+                <LayoutGrid className="h-3.5 w-3.5" />
+                <span>All Documents</span>
+              </button>
+              {linkedChat && (
+                <span className="text-zinc-400 truncate">
+                  Linked chat: <strong className="text-zinc-200 font-medium">{linkedChat.title}</strong>
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              {linkedChat && onOpenInChat && (
+                <button
+                  type="button"
+                  onClick={() => onOpenInChat(openDoc, { newChat: false })}
+                  className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-100 border border-zinc-700 transition-colors cursor-pointer"
+                >
+                  <MessageSquare className="h-3.5 w-3.5 text-sky-400" />
+                  <span>Back to Old Chat</span>
+                </button>
+              )}
+              {onOpenInChat && (
+                <button
+                  type="button"
+                  onClick={() => onOpenInChat(openDoc, { newChat: true })}
+                  className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 transition-colors cursor-pointer"
+                >
+                  <MessageSquarePlus className="h-3.5 w-3.5" />
+                  <span>Open with New Chat</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         {openId ? (
           <ErrorBoundary key={openId} title="Could not display Document Writer">
             <DocumentWriter

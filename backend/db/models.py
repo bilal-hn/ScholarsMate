@@ -198,11 +198,14 @@ class DailyTokenUsage(Base):
 
 
 class WriterDocument(Base):
-    """Standalone writer document, independent of any chat session."""
+    """Standalone writer document, optionally linked to the chat session it was created in."""
     __tablename__ = "writer_documents"
 
     id: Mapped[str] = mapped_column(String, primary_key=True, default=generate_uuid)
     user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id"), index=True)
+    session_id: Mapped[Optional[str]] = mapped_column(
+        String, ForeignKey("chat_sessions.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     title: Mapped[str] = mapped_column(String(200), default="Untitled Document")
     content_html: Mapped[str] = mapped_column(Text, default="")
     citations_data: Mapped[Optional[list]] = mapped_column(JSON, default=list, nullable=True)

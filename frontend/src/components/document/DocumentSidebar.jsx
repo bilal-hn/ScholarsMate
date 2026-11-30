@@ -4,9 +4,8 @@ import {
   Brain, 
   Trash2, 
   BookOpen, 
-  PenTool, 
   FileText,
-  PanelRight,
+  Maximize2,
   PanelLeftClose, 
   PanelLeftOpen, 
   SquarePen, 
@@ -52,8 +51,9 @@ export default function DocumentSidebar({
   onOpenBrainModal,
   onToggleWriter,
   isWriterActive = false,
-  onToggleLibraryPanel,
-  isLibraryPanelActive = false,
+  onNewDocument,
+  onOpenDocumentsGallery,
+  onOpenFullscreenWriter,
   onToggleLibrary,
   isLibraryActive = false,
   currentRoute = 'chat',
@@ -81,6 +81,86 @@ export default function DocumentSidebar({
   // Floating Context Menu state: { type: 'workspace' | 'chat', id, parentId, x, y }
   const [menuState, setMenuState] = useState(null);
   const [targetWorkspaceForUpload, setTargetWorkspaceForUpload] = useState(null);
+  const [isDocMenuOpen, setIsDocMenuOpen] = useState(false);
+  const docMenuCloseTimerRef = useRef(null);
+
+  const openDocMenu = () => {
+    if (docMenuCloseTimerRef.current) {
+      clearTimeout(docMenuCloseTimerRef.current);
+      docMenuCloseTimerRef.current = null;
+    }
+    setIsDocMenuOpen(true);
+  };
+
+  const scheduleCloseDocMenu = () => {
+    if (docMenuCloseTimerRef.current) clearTimeout(docMenuCloseTimerRef.current);
+    docMenuCloseTimerRef.current = setTimeout(() => setIsDocMenuOpen(false), 120);
+  };
+
+  const documentMenuActions = [
+    onNewDocument && {
+      key: 'new',
+      label: 'New',
+      sublabel: 'Empty document in chat',
+      icon: Plus,
+      onClick: () => { setIsDocMenuOpen(false); onNewDocument(); },
+    },
+    onOpenDocumentsGallery && {
+      key: 'open',
+      label: 'Open',
+      sublabel: 'All existing documents',
+      icon: FolderOpen,
+      onClick: () => { setIsDocMenuOpen(false); onOpenDocumentsGallery(); },
+    },
+    onToggleWriter && {
+      key: 'panel',
+      label: isWriterActive ? 'Hide Panel' : 'Side Panel',
+      sublabel: isWriterActive ? 'Close writer panel' : 'Open current draft',
+      icon: FileText,
+      onClick: () => { setIsDocMenuOpen(false); onToggleWriter(); },
+    },
+    onOpenFullscreenWriter && {
+      key: 'fullscreen',
+      label: 'Fullscreen Editor',
+      sublabel: 'Open /documentwriter',
+      icon: Maximize2,
+      onClick: () => { setIsDocMenuOpen(false); onOpenFullscreenWriter(); },
+    },
+  ].filter(Boolean);
+
+  const renderDocHoverMenu = (positionClass) => (
+    isDocMenuOpen && documentMenuActions.length > 0 && (
+      <div
+        role="menu"
+        aria-label="Document options"
+        onMouseEnter={openDocMenu}
+        onMouseLeave={scheduleCloseDocMenu}
+        className={`absolute ${positionClass} w-52 p-1.5 bg-zinc-900 border border-zinc-700/80 rounded-xl shadow-2xl z-50`}
+      >
+        <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+          Document
+        </div>
+        {documentMenuActions.map((item) => {
+          const Icon = item.icon;
+          return (
+            <button
+              key={item.key}
+              type="button"
+              role="menuitem"
+              onClick={item.onClick}
+              className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-left text-xs text-zinc-200 hover:bg-zinc-800 hover:text-white transition-colors cursor-pointer"
+            >
+              <Icon className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+              <div className="min-w-0 flex-1">
+                <div className="font-medium leading-tight">{item.label}</div>
+                <div className="text-[10.5px] text-zinc-500 leading-tight truncate">{item.sublabel}</div>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+    )
+  );
 
   const fileInputRef = useRef(null);
   const renameInputRef = useRef(null);
@@ -445,59 +525,29 @@ export default function DocumentSidebar({
                 </span>
               </button>
 
-              {/* Academic Document Writer */}
-              {onToggleWriter && (
-                <button
-                  type="button"
-                  onClick={onToggleWriter}
-                  className={`relative group p-2.5 rounded-xl transition-all cursor-pointer flex items-center justify-center ${
-                    isWriterActive
-                      ? 'bg-zinc-800 text-zinc-100 border border-zinc-700'
-                      : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/70'
-                  }`}
-                  aria-label="Writer Panel"
-                  aria-pressed={!!isWriterActive}
+              {/* Unified Document Menu (New, Open, Side Panel, Fullscreen) */}
+              {documentMenuActions.length > 0 && (
+                <div
+                  className="relative"
+                  onMouseEnter={openDocMenu}
+                  onMouseLeave={scheduleCloseDocMenu}
                 >
-                  <PenTool className="h-4.5 w-4.5" />
-                  <span className="pointer-events-none absolute left-full top-1/2 -translate-y-1/2 ml-3 px-2.5 py-1.5 bg-zinc-900 border border-zinc-700/80 text-zinc-100 text-[12.5px] font-medium rounded-lg shadow-2xl whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity duration-150 z-50">
-                    Writer Panel
-                  </span>
-                </button>
-              )}
-
-              {/* Standalone Document Writer (/writer) */}
-              {onNavigate && (
-                <button
-                  type="button"
-                  onClick={() => onNavigate('writer')}
-                  className="relative group p-2.5 rounded-xl transition-all cursor-pointer flex items-center justify-center text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/70"
-                  aria-label="Document Writer"
-                >
-                  <FileText className="h-4.5 w-4.5" />
-                  <span className="pointer-events-none absolute left-full top-1/2 -translate-y-1/2 ml-3 px-2.5 py-1.5 bg-zinc-900 border border-zinc-700/80 text-zinc-100 text-[12.5px] font-medium rounded-lg shadow-2xl whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity duration-150 z-50">
-                    Document Writer
-                  </span>
-                </button>
-              )}
-
-              {/* Library side panel next to the chat */}
-              {onToggleLibraryPanel && (
-                <button
-                  type="button"
-                  onClick={onToggleLibraryPanel}
-                  className={`relative group p-2.5 rounded-xl transition-all cursor-pointer flex items-center justify-center ${
-                    isLibraryPanelActive
-                      ? 'bg-zinc-800 text-zinc-100 border border-zinc-700'
-                      : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/70'
-                  }`}
-                  aria-label="Library Panel"
-                  aria-pressed={isLibraryPanelActive}
-                >
-                  <PanelRight className="h-4.5 w-4.5" />
-                  <span className="pointer-events-none absolute left-full top-1/2 -translate-y-1/2 ml-3 px-2.5 py-1.5 bg-zinc-900 border border-zinc-700/80 text-zinc-100 text-[12.5px] font-medium rounded-lg shadow-2xl whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity duration-150 z-50">
-                    Library Panel
-                  </span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsDocMenuOpen((prev) => !prev)}
+                    className={`relative p-2.5 rounded-xl transition-all cursor-pointer flex items-center justify-center ${
+                      isWriterActive || currentRoute === 'documentwriter' || currentRoute === 'writer'
+                        ? 'bg-zinc-800 text-zinc-100 border border-zinc-700'
+                        : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/70'
+                    }`}
+                    aria-label="Document"
+                    aria-haspopup="menu"
+                    aria-expanded={isDocMenuOpen}
+                  >
+                    <FileText className="h-4.5 w-4.5" />
+                  </button>
+                  {renderDocHoverMenu('left-full top-0 ml-2')}
+                </div>
               )}
 
               {/* Reference Library (Zotero) */}
@@ -667,52 +717,32 @@ export default function DocumentSidebar({
               <span>Literature Review Studio</span>
             </button>
 
-            {/* Academic Document Writer Navigation Item */}
-            {onToggleWriter && (
-              <button
-                type="button"
-                onClick={onToggleWriter}
-                aria-pressed={!!isWriterActive}
-                className={`w-full flex items-center gap-2 px-2.5 py-1 rounded-md text-xs transition-colors cursor-pointer group text-left ${
-                  isWriterActive
-                    ? 'bg-zinc-800 text-zinc-100 font-medium border border-zinc-700'
-                    : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/40'
-                }`}
+            {/* Unified Document Menu (New, Open, Side Panel, Fullscreen) */}
+            {documentMenuActions.length > 0 && (
+              <div
+                className="relative"
+                onMouseEnter={openDocMenu}
+                onMouseLeave={scheduleCloseDocMenu}
               >
-                <PenTool className={`h-3 w-3 ${isWriterActive ? 'text-zinc-200' : 'text-zinc-500 group-hover:text-zinc-200'} transition-colors`} />
-                <span>Writer Panel</span>
-              </button>
-            )}
-
-            {/* Standalone Document Writer (/writer) Navigation Item */}
-            {onNavigate && (
-              <button
-                type="button"
-                onClick={() => onNavigate('writer')}
-                className="w-full flex items-center gap-2 px-2.5 py-1 rounded-md text-xs transition-colors cursor-pointer group text-left text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/40"
-                aria-label="Document Writer"
-              >
-                <FileText className="h-3 w-3 text-zinc-500 group-hover:text-zinc-200 transition-colors" />
-                <span>Document Writer</span>
-              </button>
-            )}
-
-            {/* Library side panel Navigation Item */}
-            {onToggleLibraryPanel && (
-              <button
-                type="button"
-                onClick={onToggleLibraryPanel}
-                aria-pressed={isLibraryPanelActive}
-                aria-label="Library Panel"
-                className={`w-full flex items-center gap-2 px-2.5 py-1 rounded-md text-xs transition-colors cursor-pointer group text-left ${
-                  isLibraryPanelActive
-                    ? 'bg-zinc-800 text-zinc-100 font-medium border border-zinc-700'
-                    : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/40'
-                }`}
-              >
-                <PanelRight className={`h-3 w-3 ${isLibraryPanelActive ? 'text-zinc-200' : 'text-zinc-500 group-hover:text-zinc-200'} transition-colors`} />
-                <span>Library Panel</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setIsDocMenuOpen((prev) => !prev)}
+                  aria-haspopup="menu"
+                  aria-expanded={isDocMenuOpen}
+                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-1 rounded-md text-xs transition-colors cursor-pointer group text-left ${
+                    isWriterActive || currentRoute === 'documentwriter' || currentRoute === 'writer'
+                      ? 'bg-zinc-800 text-zinc-100 font-medium border border-zinc-700'
+                      : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/40'
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    <FileText className={`h-3 w-3 ${isWriterActive ? 'text-zinc-200' : 'text-zinc-500 group-hover:text-zinc-200'} transition-colors`} />
+                    <span>Document</span>
+                  </span>
+                  <ChevronRight className="h-3 w-3 text-zinc-500 group-hover:text-zinc-300" />
+                </button>
+                {renderDocHoverMenu('left-full top-0 ml-1.5')}
+              </div>
             )}
 
             {/* Reference Library (Zotero) Navigation Item */}

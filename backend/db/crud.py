@@ -1151,11 +1151,27 @@ async def list_writer_docs(db: AsyncSession, user_id: str) -> List[WriterDocumen
     """Metadata only: content_html and citations_data stay unloaded (they can be megabytes)."""
     res = await db.execute(
         select(WriterDocument)
-        .options(load_only(WriterDocument.id, WriterDocument.title, WriterDocument.created_at, WriterDocument.updated_at))
+        .options(load_only(
+            WriterDocument.id,
+            WriterDocument.title,
+            WriterDocument.session_id,
+            WriterDocument.created_at,
+            WriterDocument.updated_at,
+        ))
         .where(WriterDocument.user_id == user_id)
         .order_by(WriterDocument.updated_at.desc())
     )
     return list(res.scalars().all())
+
+
+async def _owned_session_id(db: AsyncSession, user_id: str, session_id: Optional[str]) -> Optional[str]:
+    """Return session_id only if it belongs to user_id; prevents cross-tenant session linking."""
+    if not session_id:
+        return None
+    res = await db.execute(
+        select(ChatSession.id).where(ChatSession.id == session_id, ChatSession.user_id == user_id)
+    )
+    return res.scalar_one_or_none()
 
 
 async def get_writer_doc(db: AsyncSession, doc_id: str, user_id: str) -> Optional[WriterDocument]:
@@ -1165,12 +1181,26 @@ async def get_writer_doc(db: AsyncSession, doc_id: str, user_id: str) -> Optiona
     return res.scalar_one_or_none()
 
 
-async def create_writer_doc(db: AsyncSession, user_id: str, title: str, content_html: str, citations_data: list) -> WriterDocument:
+async def create_writer_doc(
+    db: AsyncSession,
+    user_id: str,
+    title: str,
+    content_html: str,
+    citations_data: list,
+    session_id: Optional[str] = None,
+) -> WriterDocument:
     # ponytail: count-then-insert is not atomic, so concurrent creates can overshoot the cap by a few.
     count = (await db.execute(select(func.count()).select_from(WriterDocument).where(WriterDocument.user_id == user_id))).scalar_one()
     if count >= MAX_WRITER_DOCS:
         raise WriterDocLimit(f"You can keep at most {MAX_WRITER_DOCS} documents. Delete some to create more.")
-    doc = WriterDocument(user_id=user_id, title=title, content_html=content_html, citations_data=citations_data)
+    verified_session_id = await _owned_session_id(db, user_id, session_id)
+    doc = WriterDocument(
+        user_id=user_id,
+        session_id=verified_session_id,
+        title=title,
+        content_html=content_html,
+        citations_data=citations_data,
+    )
     db.add(doc)
     await db.commit()
     await db.refresh(doc)
@@ -1182,6 +1212,8 @@ async def update_writer_doc(db: AsyncSession, doc_id: str, user_id: str, fields:
     doc = await get_writer_doc(db, doc_id, user_id)
     if not doc:
         return None
+    if "session_id" in fields:
+        fields = {**fields, "session_id": await _owned_session_id(db, user_id, fields["session_id"])}
     for key, value in fields.items():
         setattr(doc, key, value)
     doc.updated_at = datetime.utcnow()

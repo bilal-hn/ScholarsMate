@@ -21,8 +21,13 @@ const choiceKey = (sessionId) => {
  * (the default) or any of the user's standalone documents. DocumentWriter is keyed by source,
  * so switching flushes the pending save and loads the other document.
  */
-const ChatWriterPanel = forwardRef(function ChatWriterPanel({ sessionId, ...writerProps }, ref) {
+const ChatWriterPanel = forwardRef(function ChatWriterPanel({ sessionId, initialDocId = null, ...writerProps }, ref) {
   const [docId, setDocId] = useState(() => {
+    if (initialDocId) {
+      const key = choiceKey(sessionId);
+      if (key) chosenBySession.set(key, initialDocId);
+      return initialDocId;
+    }
     const key = choiceKey(sessionId);
     return (key && chosenBySession.get(key)) || null;
   });

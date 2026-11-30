@@ -215,21 +215,45 @@ function Divider() {
 
 function Group({ label, children }) {
   return (
-    <div role="group" aria-label={label} className="flex items-center gap-0.5">
+    <div role="group" aria-label={label} className="flex items-center gap-0.5 shrink-0">
       {children}
     </div>
   );
 }
 
-// A ribbon button that opens a small popover. Only one popover is open at a time.
+// A ribbon button that opens a small popover. Uses fixed positioning so horizontal
+// ribbon scrolling never clips dropdown panels.
 function Popover({ id, openMenu, setOpenMenu, onEscape, label, trigger, panelClass = '', children }) {
   const open = openMenu === id;
+  const triggerRef = useRef(null);
   const panelRef = useRef(null);
+  const [coords, setCoords] = useState(null);
+
+  const computeCoords = useCallback(() => {
+    const rect = triggerRef.current?.getBoundingClientRect();
+    if (!rect) return null;
+    const maxLeft = Math.max(8, window.innerWidth - 220);
+    return {
+      top: rect.bottom + 6,
+      left: Math.min(Math.max(8, rect.left), maxLeft),
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    const updatePosition = () => setCoords(computeCoords());
+    window.addEventListener('resize', updatePosition);
+    window.addEventListener('scroll', updatePosition, true);
+    return () => {
+      window.removeEventListener('resize', updatePosition);
+      window.removeEventListener('scroll', updatePosition, true);
+    };
+  }, [open, computeCoords]);
 
   // On open, focus the first control in the panel.
   useEffect(() => {
-    if (open) panelRef.current?.querySelector('button, input')?.focus();
-  }, [open]);
+    if (open && coords) panelRef.current?.querySelector('button, input')?.focus();
+  }, [open, coords]);
 
   return (
     <div
@@ -244,9 +268,17 @@ function Popover({ id, openMenu, setOpenMenu, onEscape, label, trigger, panelCla
       }}
     >
       <button
+        ref={triggerRef}
         type="button"
         onMouseDown={keepSelection}
-        onClick={() => setOpenMenu(open ? null : id)}
+        onClick={() => {
+          if (open) {
+            setOpenMenu(null);
+          } else {
+            setCoords(computeCoords());
+            setOpenMenu(id);
+          }
+        }}
         aria-label={label}
         aria-haspopup="true"
         aria-expanded={open}
@@ -256,8 +288,12 @@ function Popover({ id, openMenu, setOpenMenu, onEscape, label, trigger, panelCla
         {trigger}
         <ChevronDown className="h-3 w-3 text-zinc-400 shrink-0" />
       </button>
-      {open && (
-        <div ref={panelRef} className={`absolute top-full left-0 mt-1.5 p-1 bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl z-50 ${panelClass}`}>
+      {open && coords && (
+        <div
+          ref={panelRef}
+          style={{ top: coords.top, left: coords.left }}
+          className={`fixed p-1 bg-zinc-900 border border-zinc-700 rounded-xl shadow-2xl z-[70] ${panelClass}`}
+        >
           {children}
         </div>
       )}
@@ -743,7 +779,19 @@ const DocumentWriter = forwardRef(function DocumentWriter({
     const synced = syncCitations();
     updateStats();
     setContentKey((k) => k + 1);
-    triggerAutoSave(ed.innerHTML, title, synced);
+
+    let nextTitle = title;
+    const isUntitled = !title || /^(untitled(\s+(document|academic\s+(draft|paper)))?)$/i.test(title.trim());
+    if (!titleEditedRef.current && isUntitled) {
+      const headingEl = ed.querySelector('h1, h2, h3') || ed.querySelector('p, div');
+      const derived = (headingEl?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+      if (derived) {
+        nextTitle = derived;
+        setTitle(derived);
+      }
+    }
+
+    triggerAutoSave(ed.innerHTML, nextTitle, synced);
   }, [syncCitations, updateStats, triggerAutoSave, title]);
 
   // Lets the chat panel drop an answer into this draft: at the caret if there was one in the
@@ -1609,11 +1657,15 @@ const DocumentWriter = forwardRef(function DocumentWriter({
         </div>
       </div>
 
-      {/* 2. RIBBON: grouped, wraps to a second row instead of clipping in a narrow panel */}
+      {/* 2. RIBBON: single horizontally scrollable row so narrow side panels stay compact */}
       <div
-        className={`relative z-40 shrink-0 ${isToolbarCollapsed ? 'h-0 opacity-0 overflow-hidden pointer-events-none' : 'h-auto opacity-100 overflow-visible'}`}
+        className={`relative z-40 shrink-0 ${isToolbarCollapsed ? 'h-0 opacity-0 overflow-hidden pointer-events-none' : 'h-auto opacity-100'}`}
       >
-        <div role="group" aria-label="Formatting" className="bg-zinc-900/60 border-b border-zinc-800 px-3 py-1.5 flex flex-wrap items-center gap-x-1 gap-y-1 select-none text-zinc-300 text-xs overflow-visible">
+        <div
+          role="group"
+          aria-label="Formatting"
+          className="bg-zinc-900/60 border-b border-zinc-800 px-3 py-1.5 flex flex-nowrap items-center gap-x-1 select-none text-zinc-300 text-xs overflow-x-auto whitespace-nowrap [&::-webkit-scrollbar]:h-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:bg-zinc-700/80 [&::-webkit-scrollbar-thumb]:rounded-full"
+        >
           <Group label="History">
             <RibbonButton label="Undo" onClick={() => formatDoc('undo')}><Undo2 className="h-3.5 w-3.5" /></RibbonButton>
             <RibbonButton label="Redo" onClick={() => formatDoc('redo')}><Redo2 className="h-3.5 w-3.5" /></RibbonButton>

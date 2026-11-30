@@ -34,7 +34,8 @@ import {
   addPapersToWorkspace,
   getCurrentUser,
   getSavedBYOKConfig,
-  saveBYOKConfig
+  saveBYOKConfig,
+  createWriterDocAPI
 } from './services/api';
 import { getSavedTheme, saveTheme, toggleTheme } from './theme/constants';
 import AnimatedThemeCanvas from './components/theme/AnimatedThemeCanvas';
@@ -63,11 +64,13 @@ function AppInner() {
     const path = window.location.pathname.toLowerCase();
     if (path.startsWith('/library')) return 'library';
     if (path.startsWith('/home')) return 'home';
-    if (path.startsWith('/writer')) return 'writer';
+    if (path.startsWith('/documentwriter') || path.startsWith('/writer')) return 'documentwriter';
     return 'chat';
   };
 
   const [currentRoute, setCurrentRoute] = useState(getInitialRoute);
+  const [writerHomeMode, setWriterHomeMode] = useState('gallery'); // 'gallery' | 'editor'
+  const [pendingWriterDocId, setPendingWriterDocId] = useState(null);
 
   const navigateTo = useCallback((route) => {
     setCurrentRoute(route);
@@ -93,7 +96,7 @@ return () => window.removeEventListener('popstate', handlePopState);
 
   const isLibraryOpen = currentRoute === 'library';
   const isHomeOpen = currentRoute === 'home';
-  const isWriterRoute = currentRoute === 'writer';
+  const isWriterRoute = currentRoute === 'documentwriter' || currentRoute === 'writer';
   const setIsLibraryOpen = (open) => navigateTo(open ? 'library' : 'chat');
 
   const handleOpenAuth = (mode = 'login') => {
@@ -180,8 +183,10 @@ return () => window.removeEventListener('keydown', handleKeyDown);
   const writerPanelRef = useRef(null); // the split-panel writer; chat answers are inserted through it
   const handleInsertIntoDraft = useCallback((text) => Boolean(writerPanelRef.current?.insertText(text)), []);
   const [isWriterFullscreen, setIsWriterFullscreen] = useState(false);
-  const [isLibraryPanelOpen, setIsLibraryPanelOpen] = useState(false); // chat split-panel library
   const [openedWriterSessions, setOpenedWriterSessions] = useState(() => new Set());
+  const [isNewDocModalOpen, setIsNewDocModalOpen] = useState(false);
+  const [newDocTitleInput, setNewDocTitleInput] = useState('');
+  const [creatingNewDoc, setCreatingNewDoc] = useState(false);
 
   // Apply theme on mount and when theme changes
   useEffect(() => {
@@ -198,49 +203,87 @@ return () => window.removeEventListener('keydown', handleKeyDown);
     handleThemeChange(next);
   };
 
-  const handleToggleWriter = () => {
-    if (!isWriterOpen) {
-      setIsWriterOpen(true);
-      setIsWriterFullscreen(false);
-      setIsLibraryPanelOpen(false);
-      setActivePdf(null);
-      // Close lit review for this session when writer opens
-      if (activeSessionId) {
-        setLitReviewOpenSessions((prev) => {
-          const next = new Set(prev);
-          next.delete(activeSessionId);
-          return next;
-        });
-      }
-      setIsLitReviewOpen(false);
-      setIsLitReviewFullscreen(false);
-      if (activeSessionId) {
-        setOpenedWriterSessions((prev) => new Set(prev).add(activeSessionId));
-      }
-    } else {
-      setIsWriterOpen(false);
-      setIsWriterFullscreen(false);
-    }
-  };
-
-  const handleToggleLibraryPanel = () => {
-    if (isLibraryPanelOpen) {
-      setIsLibraryPanelOpen(false);
-      return;
-    }
-    setIsLibraryPanelOpen(true);
-    setActivePdf(null);
-    setIsWriterOpen(false);
+  const openWriterSidePanel = useCallback(() => {
+    setIsWriterOpen(true);
     setIsWriterFullscreen(false);
-    setIsLitReviewOpen(false);
-    setIsLitReviewFullscreen(false);
+    setActivePdf(null);
     if (activeSessionId) {
       setLitReviewOpenSessions((prev) => {
         const next = new Set(prev);
         next.delete(activeSessionId);
         return next;
       });
+      setOpenedWriterSessions((prev) => new Set(prev).add(activeSessionId));
     }
+    setIsLitReviewOpen(false);
+    setIsLitReviewFullscreen(false);
+  }, [activeSessionId]);
+
+  const handleToggleWriter = () => {
+    if (!isWriterOpen) {
+      openWriterSidePanel();
+    } else {
+      setIsWriterOpen(false);
+      setIsWriterFullscreen(false);
+    }
+  };
+
+  const handleStartNewDocument = () => {
+    setNewDocTitleInput('');
+    setIsNewDocModalOpen(true);
+  };
+
+  const handleConfirmNewDocument = async (customTitle = newDocTitleInput) => {
+    if (creatingNewDoc) return;
+    setCreatingNewDoc(true);
+    try {
+      const trimmed = (customTitle || '').trim();
+      const payload = {
+        ...(trimmed ? { title: trimmed } : {}),
+        ...(activeSessionId ? { session_id: activeSessionId } : {}),
+      };
+      const created = await createWriterDocAPI(payload);
+      setIsNewDocModalOpen(false);
+      setNewDocTitleInput('');
+      setPendingWriterDocId(created.id);
+      if (currentRoute !== 'chat') navigateTo('chat');
+      openWriterSidePanel();
+    } catch (err) {
+      console.error('Failed to create new document:', err);
+    } finally {
+      setCreatingNewDoc(false);
+    }
+  };
+
+  const handleOpenDocumentsGallery = () => {
+    setWriterHomeMode('gallery');
+    navigateTo('documentwriter');
+  };
+
+  const handleOpenFullscreenWriter = () => {
+    setWriterHomeMode('editor');
+    navigateTo('documentwriter');
+  };
+
+  const handleOpenDocInChat = (doc, { newChat = false } = {}) => {
+    if (!doc?.id) return;
+    setPendingWriterDocId(doc.id);
+    if (newChat) {
+      handleNewChat();
+    } else if (doc.session_id) {
+      const ws = workspaces.find((w) => (w.chats || []).some((c) => c.id === doc.session_id));
+      if (ws) {
+        handleSelectWorkspaceChat(ws.id, doc.session_id);
+      } else {
+        handleSelectStandaloneChat(doc.session_id);
+      }
+    }
+    navigateTo('chat');
+    setIsWriterOpen(true);
+    setIsWriterFullscreen(false);
+    setActivePdf(null);
+    setIsLitReviewOpen(false);
+    setIsLitReviewFullscreen(false);
   };
 
   const handleDismissWriterBadge = () => {
@@ -622,7 +665,6 @@ return () => window.removeEventListener('keydown', handleKeyDown);
     setActivePdf(null);
     setIsWriterOpen(false);
     setIsWriterFullscreen(false);
-    setIsLibraryPanelOpen(false);
     setIsLitReviewOpen(false);
     setIsLitReviewFullscreen(false);
     window.dispatchEvent(new CustomEvent('scholarsmate:clear-chat'));
@@ -638,7 +680,6 @@ return () => window.removeEventListener('keydown', handleKeyDown);
   };
 
   const handleSelectCitation = useCallback((docName, pageNum) => {
-    setIsLibraryPanelOpen(false);
     setActivePdf(docName);
     setTargetPage(pageNum || 1);
   }, []);
@@ -677,7 +718,6 @@ return () => window.removeEventListener('keydown', handleKeyDown);
           // Sidebar button always opens a fresh empty studio
           setActiveMonograph(null);
           // Close other right-panel occupants
-          setIsLibraryPanelOpen(false);
           setActivePdf(null);
           setIsWriterOpen(false);
           setIsWriterFullscreen(false);
@@ -690,7 +730,6 @@ return () => window.removeEventListener('keydown', handleKeyDown);
         const next = !prev;
         if (next) {
           setActiveMonograph(null);
-          setIsLibraryPanelOpen(false);
           setActivePdf(null);
           setIsWriterOpen(false);
           setIsWriterFullscreen(false);
@@ -709,7 +748,6 @@ return () => window.removeEventListener('keydown', handleKeyDown);
     } else {
       setIsLitReviewOpen(true);
     }
-    setIsLibraryPanelOpen(false);
     setActivePdf(null);
     setIsWriterOpen(false);
     setIsWriterFullscreen(false);
@@ -834,8 +872,21 @@ return (
   }
 
   // --------------------------------------------------------------------------
-  // STANDALONE DOCUMENT WRITER (localhost/writer)
+  // STANDALONE DOCUMENT WRITER (localhost/documentwriter)
   // --------------------------------------------------------------------------
+  const allChatSessions = useMemo(() => {
+    const list = [];
+    for (const ws of workspaces || []) {
+      for (const chat of ws.chats || []) {
+        list.push({ id: chat.id, title: chat.title || 'Untitled Chat', workspaceName: ws.name });
+      }
+    }
+    for (const chat of standaloneChats || []) {
+      list.push({ id: chat.id, title: chat.title || 'Untitled Chat' });
+    }
+    return list;
+  }, [workspaces, standaloneChats]);
+
   if (isWriterRoute) {
     return (
       <div
@@ -843,7 +894,12 @@ return (
         className="fixed inset-0 z-50 h-screen w-screen bg-zinc-950 text-zinc-100 overflow-hidden font-sans select-text flex flex-col"
       >
         <WriterHome
+          key={writerHomeMode}
           onNavigate={navigateTo}
+          initialMode={writerHomeMode}
+          initialDocId={pendingWriterDocId}
+          sessions={allChatSessions}
+          onOpenInChat={handleOpenDocInChat}
           documents={documents}
           currentModel={currentModel}
           onOpenPdfViewer={(docName, page) => {
@@ -943,8 +999,9 @@ return (
       >
         <ErrorBoundary title="Could not display Document Writer">
           <ChatWriterPanel
-            key={activeSessionId || 'global-writer'}
+            key={`${activeSessionId || 'global-writer'}-${pendingWriterDocId || 'default'}`}
             sessionId={activeSessionId}
+            initialDocId={pendingWriterDocId}
             documents={scopedDocuments}
             currentModel={currentModel}
             onOpenPdfViewer={handleSelectCitation}
@@ -1047,8 +1104,9 @@ return (
         onOpenBrainModal={() => setIsBrainModalOpen(true)}
         onToggleWriter={handleToggleWriter}
         isWriterActive={isWriterOpen}
-        onToggleLibraryPanel={handleToggleLibraryPanel}
-        isLibraryPanelActive={isLibraryPanelOpen}
+        onNewDocument={handleStartNewDocument}
+        onOpenDocumentsGallery={handleOpenDocumentsGallery}
+        onOpenFullscreenWriter={handleOpenFullscreenWriter}
         onToggleLibrary={() => navigateTo(currentRoute === 'library' ? 'chat' : 'library')}
         isLibraryActive={currentRoute === 'library'}
         currentRoute={currentRoute}
@@ -1088,7 +1146,7 @@ return (
         <div className="flex-1 flex h-full overflow-hidden relative">
           {/* Left Canvas: Chat Interface */}
           <div className={`h-full transition-all duration-300 ${
-            activePdf || isWriterOpen || isLitReviewPanelOpen || isLibraryPanelOpen ? 'w-1/2 border-r border-zinc-800' : 'w-full'
+            activePdf || isWriterOpen || isLitReviewPanelOpen ? 'w-1/2 border-r border-zinc-800' : 'w-full'
           }`}>
             <ChatInterface
               documents={scopedDocuments}
@@ -1105,7 +1163,7 @@ return (
               hasWriterButton={activeSessionId ? openedWriterSessions.has(activeSessionId) && !isWriterOpen : false}
               onToggleWriter={handleToggleWriter}
               onDismissWriterBadge={handleDismissWriterBadge}
-              isSplitScreen={Boolean(activePdf || isWriterOpen || isLitReviewPanelOpen || isLibraryPanelOpen)}
+              isSplitScreen={Boolean(activePdf || isWriterOpen || isLitReviewPanelOpen)}
               targetMessageIndex={targetMessageIndex}
               onTargetMessageScrolled={() => setTargetMessageIndex(null)}
               onSessionCreated={handleSessionCreated}
@@ -1146,8 +1204,9 @@ return (
               <ErrorBoundary title="Could not display Document Writer">
                 <ChatWriterPanel
                   ref={writerPanelRef}
-                  key={activeSessionId || 'global-writer'}
+                  key={`${activeSessionId || 'global-writer'}-${pendingWriterDocId || 'default'}`}
                   sessionId={activeSessionId}
+                  initialDocId={pendingWriterDocId}
                   documents={scopedDocuments}
                   currentModel={currentModel}
                   onOpenPdfViewer={handleSelectCitation}
@@ -1182,22 +1241,69 @@ return (
                 />
               </ErrorBoundary>
             </div>
-          ) : isLibraryPanelOpen ? (
-            <div className="w-1/2 h-full bg-zinc-950 transition-all duration-300 min-w-0 flex flex-col relative">
-              <ErrorBoundary title="Could not display Library" onReset={() => setIsLibraryPanelOpen(false)}>
-                <LibraryView
-                  compact
-                  activeWorkspaceId={activeWorkspaceId}
-                  workspaces={workspaces}
-                  onWorkspacesChanged={setWorkspaces}
-                  onNavigate={navigateTo}
-                  onOpenPdfViewer={handleSelectCitation}
-                />
-              </ErrorBoundary>
-            </div>
           ) : null}
         </div>
       </div>
+
+      {/* New Document Name Prompt */}
+      {isNewDocModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
+          onClick={() => !creatingNewDoc && setIsNewDocModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-zinc-900 border border-zinc-800 p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 className="text-sm font-semibold text-zinc-100">Name your new document</h2>
+            <p className="text-xs text-zinc-400 mt-1">
+              Give it a title now, or leave blank to auto-name from your main heading.
+            </p>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleConfirmNewDocument(newDocTitleInput);
+              }}
+              className="mt-4 space-y-3"
+            >
+              <input
+                autoFocus
+                type="text"
+                value={newDocTitleInput}
+                onChange={(e) => setNewDocTitleInput(e.target.value)}
+                placeholder="e.g., Literature Review Draft (optional)"
+                maxLength={200}
+                className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-700 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-amber-500/70"
+              />
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={creatingNewDoc}
+                  onClick={() => setIsNewDocModalOpen(false)}
+                  className="px-3 py-1.5 rounded-lg text-xs text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={creatingNewDoc}
+                  onClick={() => handleConfirmNewDocument('')}
+                  className="px-3 py-1.5 rounded-lg text-xs text-zinc-300 bg-zinc-800 hover:bg-zinc-700 cursor-pointer"
+                >
+                  Auto-name
+                </button>
+                <button
+                  type="submit"
+                  disabled={creatingNewDoc}
+                  className="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-amber-500/20 text-amber-300 border border-amber-500/40 hover:bg-amber-500/30 cursor-pointer disabled:opacity-50"
+                >
+                  {creatingNewDoc ? 'Creating...' : 'Create Document'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Modals */}
       <CreateWorkspaceModal

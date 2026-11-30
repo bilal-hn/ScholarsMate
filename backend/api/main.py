@@ -2244,6 +2244,7 @@ def _writer_doc_response(doc) -> WriterDocResponse:
     return WriterDocResponse(
         id=doc.id,
         title=doc.title,
+        session_id=doc.session_id,
         content_html=doc.content_html or "",
         citations_data=doc.citations_data or [],
         created_at=doc.created_at,
@@ -2258,7 +2259,16 @@ async def list_writer_docs_endpoint(
 ):
     """Lists the caller's writer documents: metadata only, no content."""
     docs = await crud.list_writer_docs(db, user_id=current_user.id)
-    return [WriterDocMeta(id=d.id, title=d.title, created_at=d.created_at, updated_at=d.updated_at) for d in docs]
+    return [
+        WriterDocMeta(
+            id=d.id,
+            title=d.title,
+            session_id=d.session_id,
+            created_at=d.created_at,
+            updated_at=d.updated_at,
+        )
+        for d in docs
+    ]
 
 
 @app.post("/api/writer/docs", response_model=WriterDocResponse, status_code=201)
@@ -2271,6 +2281,7 @@ async def create_writer_doc_endpoint(
         doc = await crud.create_writer_doc(
             db, user_id=current_user.id, title=req.title,
             content_html=req.content_html, citations_data=req.citations_data,
+            session_id=req.session_id,
         )
     except crud.WriterDocLimit as e:
         raise HTTPException(status_code=409, detail=str(e))

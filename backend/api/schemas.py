@@ -545,17 +545,20 @@ class WriterDocCreateRequest(BaseModel):
     title: _DocTitle = "Untitled Document"
     content_html: str = Field(default="", max_length=WRITER_DOC_MAX_CHARS)
     citations_data: _Citations = Field(default_factory=list, max_length=2000)
+    session_id: Optional[str] = None
 
 
 class WriterDocUpdateRequest(BaseModel):
     title: Optional[_DocTitle] = None
     content_html: Optional[str] = Field(default=None, max_length=WRITER_DOC_MAX_CHARS)
     citations_data: Optional[_Citations] = Field(default=None, max_length=2000)
+    session_id: Optional[str] = None
 
 
 class WriterDocMeta(BaseModel):
     id: str
     title: str
+    session_id: Optional[str] = None
     created_at: datetime
     updated_at: datetime
 

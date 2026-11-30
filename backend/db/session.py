@@ -140,5 +140,13 @@ async def init_db():
                     print("\n[DB Migration] Adding missing 'updated_at' column to workspace_drafts...")
                     await conn.execute(text("ALTER TABLE workspace_drafts ADD COLUMN updated_at DATETIME;"))
                     print("[DB Migration] Column 'updated_at' added successfully.")
+
+            # Automated migrations for writer_documents table
+            result_writer_docs = await conn.execute(text("PRAGMA table_info(writer_documents);"))
+            writer_doc_columns = [row[1] for row in result_writer_docs.fetchall()]
+            if writer_doc_columns and "session_id" not in writer_doc_columns:
+                print("\n[DB Migration] Adding missing 'session_id' column to writer_documents...")
+                await conn.execute(text("ALTER TABLE writer_documents ADD COLUMN session_id VARCHAR;"))
+                print("[DB Migration] Column 'session_id' added successfully.")
         except Exception as e:
             print(f"[DB Migration Warning] Column verification skipped: {e}")
