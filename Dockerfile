@@ -35,7 +35,20 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && (cd /usr/local/bin && (curl --proto '=https' --tlsv1.2 -fsSL https://drop-sh.fullyjustified.net | sh || \
         curl -fsSL https://github.com/tectonic-typesetting/tectonic/releases/download/tectonic%400.17.0/tectonic-0.17.0-x86_64-unknown-linux-musl.tar.gz | tar -xz)) \
     && chmod +x /usr/local/bin/tectonic \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /tmp/tectonic-warmup \
+    && printf '%s\n' \
+        '\documentclass[11pt,a4paper]{article}' \
+        '\usepackage[utf8]{inputenc}' \
+        '\usepackage[T1]{fontenc}' \
+        '\usepackage[margin=1in]{geometry}' \
+        '\usepackage{amsmath,amssymb,booktabs,tabularx,setspace,hyperref}' \
+        '\begin{document}' \
+        'Warmup \textbf{test} \textit{math} $\alpha + \beta$.' \
+        '\begin{tabularx}{\textwidth}{l X} \toprule A & B \tabularnewline \midrule 1 & 2 \tabularnewline \bottomrule \end{tabularx}' \
+        '\end{document}' > /tmp/tectonic-warmup/main.tex \
+    && tectonic /tmp/tectonic-warmup/main.tex \
+    && rm -rf /tmp/tectonic-warmup
 
 # Install Python dependencies (use CPU-only PyTorch to avoid 4GB+ of useless Nvidia CUDA packages on EC2)
 COPY requirements.txt .
