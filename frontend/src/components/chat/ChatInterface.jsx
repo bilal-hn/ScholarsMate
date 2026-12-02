@@ -688,9 +688,7 @@ export default function ChatInterface({
             {/* Signature ScholarsMate Intro Animation */}
             <ScholarsMateIntro key={activeSessionId || 'empty-chat-intro'} />
 
-            <p className="text-xs text-zinc-400 max-w-sm text-center leading-relaxed mt-4 mb-4 font-sans">
-              Interrogate papers with grounded citations, configure research context, and synthesize findings with precision.
-            </p>
+          
 
             {(!availableModels || availableModels.length === 0) ? (
               <div className="mt-1 w-full max-w-xs rounded-xl border border-zinc-800 bg-zinc-900/90 p-4 shadow-lg text-center flex flex-col items-center animate-in fade-in zoom-in-95 duration-200">
