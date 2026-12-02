@@ -77,7 +77,6 @@ const NO_WORKSPACES = [];
 
 const SMART_COLLECTIONS = [
   { id: 'unfiled', label: 'Unfiled', icon: Inbox, hint: 'Papers that are in no folder' },
-  { id: 'recent', label: 'Recent', icon: Clock, hint: 'The 50 most recently added papers' },
   { id: 'pdf', label: 'Has PDF', icon: Paperclip, hint: 'Papers with a PDF attached' },
 ];
 
@@ -1208,63 +1207,6 @@ export default function LibraryView({
               </button>
             </div>
 
-            {/* Smart collections: computed views, not stored */}
-            <div className="px-1.5 space-y-0.5" role="group" aria-label="Smart collections">
-              <div className="px-2 pt-1.5 pb-0.5 text-[10px] uppercase font-semibold tracking-wider text-zinc-500">
-                Smart collections
-              </div>
-              {SMART_COLLECTIONS.map(({ id, label, icon: Icon, hint }) => {
-                const isActive = smartView === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => {
-                      resetView();
-                      setSmartView(id);
-                      setSelectedDoc(null);
-                    }}
-                    aria-pressed={isActive}
-                    className={`w-full flex items-center gap-1.5 px-2 py-1 rounded text-[11.5px] transition-colors cursor-pointer ${
-                      isActive
-                        ? 'bg-zinc-800 text-zinc-100 font-medium'
-                        : 'text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200'
-                    }`}
-                    title={hint}
-                  >
-                    <Icon className={`h-3.5 w-3.5 shrink-0 ${isActive ? 'text-zinc-100' : 'text-zinc-500'}`} />
-                    <span className="truncate flex-1 text-left">{label}</span>
-                  </button>
-                );
-              })}
-
-              {/* Duplicate Items (FR-17.6) */}
-              <button
-                type="button"
-                onClick={() => {
-                  resetView();
-                  setActiveWorkspaceFilter('__duplicates__');
-                  setSelectedDoc(null);
-                  if (duplicateData.groups && duplicateData.groups.length > 0) {
-                    setSelectedDuplicateGroup(duplicateData.groups[0]);
-                  }
-                }}
-                aria-pressed={activeWorkspaceFilter === '__duplicates__'}
-                className={`w-full flex items-center gap-1.5 px-2 py-1 rounded text-[11.5px] transition-colors cursor-pointer ${
-                  activeWorkspaceFilter === '__duplicates__'
-                    ? 'bg-zinc-800 text-zinc-100 font-medium'
-                    : 'text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200'
-                }`}
-                title="Scan and merge duplicate bibliographic entries"
-              >
-                <Copy className={`h-3.5 w-3.5 shrink-0 ${activeWorkspaceFilter === '__duplicates__' ? 'text-zinc-100' : 'text-zinc-500'}`} />
-                <span className="truncate flex-1 text-left">Duplicates</span>
-                {duplicateData.total_groups > 0 && (
-                  <span className="text-[10px] font-mono text-zinc-500 shrink-0">{duplicateData.total_groups}</span>
-                )}
-              </button>
-            </div>
-
             {/* Folders: nested, organisation only */}
             <div className="px-1.5">
               <FolderTree
@@ -1441,6 +1383,63 @@ export default function LibraryView({
               {displayedWorkspaces.length === 0 && (
                 <p className="px-2 py-1 text-[10.5px] text-zinc-500 italic">No workspaces yet.</p>
               )}
+            </div>
+
+            {/* Smart collections: computed views, not stored */}
+            <div className="px-1.5 space-y-0.5" role="group" aria-label="Smart collections">
+              <div className="px-2 pt-1.5 pb-0.5 text-[10px] uppercase font-semibold tracking-wider text-zinc-500">
+                Smart collections
+              </div>
+              {SMART_COLLECTIONS.map(({ id, label, icon: Icon, hint }) => {
+                const isActive = smartView === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => {
+                      resetView();
+                      setSmartView(id);
+                      setSelectedDoc(null);
+                    }}
+                    aria-pressed={isActive}
+                    className={`w-full flex items-center gap-1.5 px-2 py-1 rounded text-[11.5px] transition-colors cursor-pointer ${
+                      isActive
+                        ? 'bg-zinc-800 text-zinc-100 font-medium'
+                        : 'text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200'
+                    }`}
+                    title={hint}
+                  >
+                    <Icon className={`h-3.5 w-3.5 shrink-0 ${isActive ? 'text-zinc-100' : 'text-zinc-500'}`} />
+                    <span className="truncate flex-1 text-left">{label}</span>
+                  </button>
+                );
+              })}
+
+              {/* Duplicate Items (FR-17.6) */}
+              <button
+                type="button"
+                onClick={() => {
+                  resetView();
+                  setActiveWorkspaceFilter('__duplicates__');
+                  setSelectedDoc(null);
+                  if (duplicateData.groups && duplicateData.groups.length > 0) {
+                    setSelectedDuplicateGroup(duplicateData.groups[0]);
+                  }
+                }}
+                aria-pressed={activeWorkspaceFilter === '__duplicates__'}
+                className={`w-full flex items-center gap-1.5 px-2 py-1 rounded text-[11.5px] transition-colors cursor-pointer ${
+                  activeWorkspaceFilter === '__duplicates__'
+                    ? 'bg-zinc-800 text-zinc-100 font-medium'
+                    : 'text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200'
+                }`}
+                title="Scan and merge duplicate bibliographic entries"
+              >
+                <Copy className={`h-3.5 w-3.5 shrink-0 ${activeWorkspaceFilter === '__duplicates__' ? 'text-zinc-100' : 'text-zinc-500'}`} />
+                <span className="truncate flex-1 text-left">Duplicates</span>
+                {duplicateData.total_groups > 0 && (
+                  <span className="text-[10px] font-mono text-zinc-500 shrink-0">{duplicateData.total_groups}</span>
+                )}
+              </button>
             </div>
           </div>
 
@@ -1938,13 +1937,13 @@ export default function LibraryView({
                   <p className="text-xs">Scanning library for duplicate items...</p>
                 </div>
               ) : duplicateData.groups.length === 0 ? (
-                <div className="flex flex-col items-center justify-center h-72 text-zinc-500 space-y-2.5 p-6">
-                  <div className="p-3 bg-emerald-500/10 border border-emerald-500/20 rounded-full text-emerald-400">
-                    <CheckCircle2 className="h-8 w-8 stroke-[1.7]" />
+                <div className="flex flex-col items-center justify-center h-72 text-zinc-500 space-y-2 p-6">
+                  <div className="h-10 w-10 rounded-xl bg-zinc-800/60 border border-zinc-800 flex items-center justify-center text-zinc-400">
+                    <Copy className="h-4 w-4 stroke-[1.5]" />
                   </div>
-                  <p className="text-xs font-semibold text-zinc-200">No Duplicate Items Found</p>
-                  <p className="text-[11.5px] text-zinc-500 max-w-md text-center leading-relaxed">
-                    There are currently no duplicate references in your library. When items with identical DOIs, arXiv IDs, titles, or file hashes are imported, they will be clustered here for merging.
+                  <p className="text-xs font-medium text-zinc-200">No duplicates</p>
+                  <p className="text-[11.5px] text-zinc-500 max-w-sm text-center leading-relaxed">
+                    Items with matching DOIs, arXiv IDs, titles, or file hashes will appear here.
                   </p>
                 </div>
               ) : (
@@ -2423,27 +2422,13 @@ export default function LibraryView({
           ) : (
             /* Reserved Empty State Placeholder (Ensures right pane stays present at all times) */
             <div className="flex-1 flex flex-col items-center justify-center p-6 text-center select-none text-zinc-500">
-              <div className="h-12 w-12 rounded-2xl bg-zinc-800/40 border border-zinc-800 flex items-center justify-center mb-3 text-zinc-600">
-                <BookOpen className="h-6 w-6 stroke-[1.5]" />
+              <div className="h-10 w-10 rounded-xl bg-zinc-800/60 border border-zinc-800 flex items-center justify-center mb-3 text-zinc-500">
+                <BookOpen className="h-4 w-4 stroke-[1.5]" />
               </div>
-              <h4 className="text-xs font-semibold text-zinc-300">No Item Selected</h4>
-              <p className="text-[11px] text-zinc-500 max-w-[210px] mt-1.5 leading-relaxed">
-                Select an item from the library to view bibliographic metadata, abstract, notes, and attached PDF documents.
+              <h4 className="text-xs font-medium text-zinc-300">No item selected</h4>
+              <p className="text-[11px] text-zinc-500 max-w-[200px] mt-1 leading-relaxed">
+                Select an item to view its metadata, abstract, and notes.
               </p>
-              <div className="mt-6 pt-4 border-t border-zinc-800/60 w-full text-[10.5px] text-zinc-500 space-y-2 text-left px-2">
-                <div className="flex items-center gap-2">
-                  <span className="h-1 w-1 rounded-full bg-zinc-600 shrink-0" />
-                  <span>Double-click an item to open it in a reader tab</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="h-1 w-1 rounded-full bg-zinc-600 shrink-0" />
-                  <span>Single-click to inspect bibliographic fields</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="h-1 w-1 rounded-full bg-zinc-600 shrink-0" />
-                  <span>Import references via arXiv / DOI with wand <Wand2 className="h-2.5 w-2.5 inline text-zinc-300" /></span>
-                </div>
-              </div>
             </div>
           )}
         </aside>

@@ -163,6 +163,12 @@ export default function CreateWorkspaceModal({ isOpen, onClose, onWorkspaceCreat
             <span>Start Research Workspace</span>
           )}
         </button>
+
+        {processing && (
+          <p className="mt-2 text-center text-[11px] text-zinc-400">
+            This may take a while when indexing multiple or large PDFs.
+          </p>
+        )}
       </div>
     </div>
   );

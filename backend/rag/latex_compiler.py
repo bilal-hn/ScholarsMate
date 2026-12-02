@@ -608,7 +608,7 @@ cmmi5 CMMI10 <cmmi10.pfb
                 env=run_env,
                 capture_output=True,
                 text=True,
-                timeout=30
+                timeout=120
             )
         except Exception as e:
             raise RuntimeError(f"Tectonic execution failed to launch: {str(e)}")

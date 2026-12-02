@@ -271,27 +271,25 @@ function MonographArtifactCard({ monograph, onOpenMonograph, onDownloadMonograph
   return (
     <div
       onClick={handleOpen}
-      className="my-3 p-3 rounded-xl bg-zinc-950/90 hover:bg-zinc-900 border border-zinc-800 hover:border-amber-500/40 transition-all cursor-pointer group shadow-sm flex items-center justify-between gap-3 select-none not-prose"
+      className="my-3 p-3 rounded-xl bg-zinc-950/90 hover:bg-zinc-900 border border-zinc-800 hover:border-amber-500/40 transition-all cursor-pointer group shadow-sm flex flex-wrap items-center justify-between gap-2.5 select-none not-prose"
     >
-      <div className="flex items-center gap-3 min-w-0">
-        <div className="h-10 w-10 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400 shrink-0 group-hover:scale-105 transition-transform">
-          <BookOpen className="h-5 w-5" />
+      <div className="flex items-center gap-2.5 min-w-0 flex-1 basis-48">
+        <div className="h-9 w-9 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400 shrink-0 group-hover:scale-105 transition-transform">
+          <BookOpen className="h-4 w-4" />
         </div>
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           <div className="text-xs font-semibold text-zinc-100 group-hover:text-amber-300 transition-colors truncate" title={title}>
             {title}
           </div>
-          <div className="text-[11px] text-zinc-400 flex items-center gap-1.5 mt-0.5">
+          <div className="text-[11px] text-zinc-400 flex items-center gap-1.5 mt-0.5 truncate">
             <span className="font-medium text-amber-400/90">Literature Review</span>
             <span>•</span>
             <span>{paperText}</span>
-            <span>•</span>
-            <span className="text-zinc-500">XeTeX Vector Monograph</span>
           </div>
         </div>
       </div>
 
-      <div className="flex items-center gap-1.5 shrink-0">
+      <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
         <button
           type="button"
           onClick={handleOpen}
@@ -306,7 +304,7 @@ function MonographArtifactCard({ monograph, onOpenMonograph, onDownloadMonograph
           onClick={handleDownload}
           disabled={isExporting}
           className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-zinc-950 bg-amber-400 hover:bg-amber-300 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
-          title="Download Vector XeTeX PDF (compiled via Tectonic)"
+          title="Download PDF"
         >
           {isExporting ? <Loader2 className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />}
           <span>{isExporting ? 'Compiling…' : 'PDF'}</span>

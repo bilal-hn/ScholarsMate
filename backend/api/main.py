@@ -1401,9 +1401,6 @@ async def create_workspace(
                 )
                 db.add(doc_entry)
 
-            # Dispatch non-blocking background summary worker using user's BYOK keys
-            await trigger_async_summary_generation(doc_name=filename, custom_keys=keys_dict)
-
             processed_files.append(filename)
         except Exception as e:
             print(f"Failed to process file {filename}: {str(e)}")
@@ -1415,6 +1412,11 @@ async def create_workspace(
         )
 
     await db.commit()
+
+    # Dispatch background summary workers AFTER db.commit() so UserDocument rows exist
+    # and SQLite never hits write-lock contention during workspace creation.
+    for fname in processed_files:
+        await trigger_async_summary_generation(doc_name=fname, custom_keys=keys_dict)
 
     # Enforce maximum 3 duplicate workspaces per user
     target_docs_sorted = sorted(list(set(processed_files)))
