@@ -108,6 +108,7 @@ export default function ChatInterface({
 
   const [attachedDocs, setAttachedDocs] = useState([]);
   const [attachedImages, setAttachedImages] = useState([]);
+  const prevSessionIdRef = useRef(sessionId);
   const [loading, setLoading] = useState(false);
   const [input, setInput] = useState('');
   const [notice, setNotice] = useState(null); // quiet one-line status ("Stopped", failed retry)
@@ -196,6 +197,16 @@ export default function ChatInterface({
     setRegenText(null);
     setNotice(null);
     setActiveSessionId(sessionId || null);
+
+    // Clear composer attachments when switching away from an existing chat
+    // (preserve them when a new chat transitions null -> newSessionId on first send).
+    const prevSessionId = prevSessionIdRef.current;
+    prevSessionIdRef.current = sessionId;
+    if (prevSessionId && prevSessionId !== sessionId) {
+      setAttachedDocs([]);
+      setAttachedImages([]);
+    }
+
     if (sessionId) {
       setIsSessionLoading(true);
       getSessionMessages(sessionId)
@@ -212,6 +223,7 @@ export default function ChatInterface({
               mode_applied: m.mode_applied || (m.meta && m.meta.mode) || 'research',
               meta: m.meta || null,
               attached_images: m.meta?.attached_images || [],
+              attached_docs: m.meta?.attached_docs || [],
               timestamp: m.timestamp || null,
             }));
             setMessages(mapped);

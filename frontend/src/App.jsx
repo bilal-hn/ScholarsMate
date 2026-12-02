@@ -426,9 +426,14 @@ return () => window.removeEventListener('keydown', handleKeyDown);
     return workspaces.find((ws) => ws.id === activeWorkspaceId) || null;
   }, [workspaces, activeWorkspaceId]);
 
-  // Scoped documents: Workspace documents + any actively attached selectedDocs
+  const activeStandaloneChat = useMemo(() => {
+    if (activeWorkspaceId || !activeSessionId) return null;
+    return standaloneChats.find((c) => c.id === activeSessionId) || null;
+  }, [standaloneChats, activeWorkspaceId, activeSessionId]);
+
+  // Scoped documents: Workspace documents + active standalone chat documents + actively attached selectedDocs
   const scopedDocuments = useMemo(() => {
-    const activeDocNames = activeWorkspace?.doc_names || [];
+    const activeDocNames = activeWorkspace?.doc_names || activeStandaloneChat?.doc_names || [];
     const combinedSet = new Set([...activeDocNames, ...selectedDocs]);
     if (combinedSet.size === 0) return [];
 
@@ -436,19 +441,17 @@ return () => window.removeEventListener('keydown', handleKeyDown);
     return Array.from(combinedSet).map((name) => 
       docMap.get(name) || { doc_name: name, chunk_count: 0 }
     );
-  }, [documents, activeWorkspace, selectedDocs]);
+  }, [documents, activeWorkspace, activeStandaloneChat, selectedDocs]);
 
-  // Strict Selection: Sync selected docs with active workspace documents.
-  // Keyed on the document names, not the workspace object: a refresh that changes nothing
-  // (e.g. saving a note in the library panel) must not reset the user's paper selection.
-  const activeDocNamesKey = (activeWorkspace?.doc_names || []).join('\n');
+  // Sync selected docs with active workspace OR active standalone chat documents.
+  const activeDocNamesKey = (activeWorkspace?.doc_names || activeStandaloneChat?.doc_names || []).join('\n');
   useEffect(() => {
     setSelectedDocs(activeDocNamesKey ? activeDocNamesKey.split('\n') : []);
-  }, [activeWorkspaceId, activeDocNamesKey]);
+  }, [activeWorkspaceId, activeSessionId, activeDocNamesKey]);
 
   const handleDocumentUploaded = async (newDocNames) => {
     await fetchDocs();
-    const namesArray = Array.isArray(newDocNames) ? newDocNames : [newDocNames];
+    const namesArray = (Array.isArray(newDocNames) ? newDocNames : [newDocNames]).filter(Boolean);
     if (activeWorkspaceId) {
       // Persist membership (the upload endpoint has no workspace id), then take the server's list.
       try {
@@ -460,6 +463,17 @@ return () => window.removeEventListener('keydown', handleKeyDown);
       } catch (err) {
         console.error('Failed to add uploaded paper to the workspace:', err);
         alert(err.response?.data?.detail || 'The paper was uploaded but could not be added to this workspace. Add it from the Library.');
+      }
+    } else if (namesArray.length > 0) {
+      setSelectedDocs((prev) => Array.from(new Set([...prev, ...namesArray])));
+      if (activeSessionId) {
+        setStandaloneChats((prev) =>
+          prev.map((c) =>
+            c.id === activeSessionId
+              ? { ...c, doc_names: Array.from(new Set([...(c.doc_names || []), ...namesArray])) }
+              : c
+          )
+        );
       }
     }
   };
@@ -506,7 +520,8 @@ return () => window.removeEventListener('keydown', handleKeyDown);
     setActiveWorkspaceId(null);
     setActiveSessionId(sessionId);
     setActiveMonograph(null);
-    setSelectedDocs([]);
+    const chatObj = standaloneChats.find((c) => c.id === sessionId);
+    setSelectedDocs(chatObj?.doc_names ? [...chatObj.doc_names] : []);
   };
 
   const handleAddWorkspaceChat = async (workspaceId) => {

@@ -124,11 +124,11 @@ def pick_brain_extraction_model(
     """
     keys = {k.lower(): v for k, v in (custom_keys or {}).items() if v and str(v).strip()}
 
-    # 1. If requested_model's provider has a valid key in custom_keys, prioritize that provider
+    # 1. If requested_model's provider has a valid key (BYOK or server .env / IAM), prioritize that provider
     if requested_model:
         req_norm = normalize_litellm_model_id(requested_model)
         prov = provider_from_model(req_norm)
-        req_key = keys.get(prov) or (keys.get("google") if prov == "gemini" else None)
+        req_key = resolve_api_key(prov, keys)
         if req_key:
             for p_name, aliases, default_model, _ in _BRAIN_EXTRACTION_PRIORITY:
                 if prov == p_name or prov in aliases:

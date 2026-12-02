@@ -1045,9 +1045,12 @@ async def query_rag(
             return QueryResponse(query=request.query, answer="", session_id=None if created_session else session_id)
 
         # 6. Save User prompt & Bot answer (including thinking trace & telemetry) to Database
-        user_meta = None
+        user_meta = {}
         if getattr(request, "attached_images", None):
-            user_meta = {"attached_images": request.attached_images}
+            user_meta["attached_images"] = request.attached_images
+        if not effective_workspace_id and getattr(request, "doc_names", None):
+            user_meta["attached_docs"] = [d for d in dict.fromkeys(request.doc_names) if d]
+        user_meta = user_meta or None
         if regen_bot_msg:
             # The LLM call can take a while. Re-check at write time that the pair is still the last one
             # and its answer is unchanged (a concurrent regenerate rewrites the text, even once the

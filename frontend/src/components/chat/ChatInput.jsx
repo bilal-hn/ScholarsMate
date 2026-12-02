@@ -985,7 +985,7 @@ export default function ChatInput({
                   {/* Scoped Documents List */}
                   <div className="max-h-40 overflow-y-auto space-y-0.5 pr-0.5 mb-2 border-b border-zinc-800/80 pb-1.5">
                     {documents.length === 0 ? (
-                      <p className="text-[11px] text-zinc-500 py-2 text-center font-mono">No PDFs indexed in this workspace.</p>
+                      <p className="text-[11px] text-zinc-500 py-2 text-center font-mono">No PDFs attached to this chat or workspace.</p>
                     ) : (
                       documents.map((doc) => {
                         const isSelected = selectedDocs.length === 0 || selectedDocs.includes(doc.doc_name);

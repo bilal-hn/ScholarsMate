@@ -660,7 +660,7 @@ export default function LiteratureReviewModal({
                 <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
                   {normalizedDocList.length === 0 ? (
                     <div className="p-4 text-center border border-dashed border-zinc-800 rounded-xl bg-zinc-900/20">
-                      <p className="text-xs text-zinc-400">No documents in this workspace.</p>
+                      <p className="text-xs text-zinc-400">No documents in this chat or workspace.</p>
                       <p className="text-xs text-zinc-500 mt-0.5">Upload PDFs to generate a review.</p>
                     </div>
                   ) : (

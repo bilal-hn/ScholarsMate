@@ -255,16 +255,29 @@ async def consolidate_batch_memories_async(
                 {"role": "user", "content": formatted_prompt},
             ]
 
-            # Always use cheapest model — never the user's main-query model
+            # Prefer the active provider's fast extraction tier; fall back to requested model if it fails
             target_model, _ = pick_brain_extraction_model(custom_keys, requested_model=model_name)
 
-            raw_response = _execute_completion_with_fallback(
-                model_name=target_model,
-                messages=messages,
-                custom_keys=custom_keys or {},
-                temperature=0.0,
-                max_tokens=512,
-            )
+            try:
+                raw_response = _execute_completion_with_fallback(
+                    model_name=target_model,
+                    messages=messages,
+                    custom_keys=custom_keys or {},
+                    temperature=0.0,
+                    max_tokens=512,
+                )
+            except Exception as primary_err:
+                if model_name and model_name != target_model:
+                    logger.warning(f"[Brain] Extraction model '{target_model}' failed ({primary_err}); retrying with '{model_name}'")
+                    raw_response = _execute_completion_with_fallback(
+                        model_name=model_name,
+                        messages=messages,
+                        custom_keys=custom_keys or {},
+                        temperature=0.0,
+                        max_tokens=512,
+                    )
+                else:
+                    raise
 
             extracted_obj = extract_reasoning_and_content(raw_response)
             try:
