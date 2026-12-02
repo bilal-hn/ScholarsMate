@@ -1343,21 +1343,23 @@ return (
           >
             <h2 className="text-sm font-semibold text-zinc-100">Name your new document</h2>
             <p className="text-xs text-zinc-400 mt-1">
-              Give it a title now, or leave blank to auto-name from your main heading.
+              Enter a title for your new document.
             </p>
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                handleConfirmNewDocument(newDocTitleInput);
+                if (!newDocTitleInput.trim()) return;
+                handleConfirmNewDocument(newDocTitleInput.trim());
               }}
               className="mt-4 space-y-3"
             >
               <input
                 autoFocus
+                required
                 type="text"
                 value={newDocTitleInput}
                 onChange={(e) => setNewDocTitleInput(e.target.value)}
-                placeholder="e.g., Literature Review Draft (optional)"
+                placeholder="e.g., Literature Review Draft"
                 maxLength={200}
                 className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-700 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-amber-500/70"
               />
@@ -1371,16 +1373,8 @@ return (
                   Cancel
                 </button>
                 <button
-                  type="button"
-                  disabled={creatingNewDoc}
-                  onClick={() => handleConfirmNewDocument('')}
-                  className="px-3 py-1.5 rounded-lg text-xs text-zinc-300 bg-zinc-800 hover:bg-zinc-700 cursor-pointer"
-                >
-                  Auto-name
-                </button>
-                <button
                   type="submit"
-                  disabled={creatingNewDoc}
+                  disabled={creatingNewDoc || !newDocTitleInput.trim()}
                   className="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-amber-500/20 text-amber-300 border border-amber-500/40 hover:bg-amber-500/30 cursor-pointer disabled:opacity-50"
                 >
                   {creatingNewDoc ? 'Creating...' : 'Create Document'}
