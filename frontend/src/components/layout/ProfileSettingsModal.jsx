@@ -4,7 +4,7 @@ import {
   X, 
   Check, 
   Loader2, 
-  Sparkles, 
+  Key,
   ShieldCheck, 
   BookOpen, 
   LogOut, 
@@ -55,7 +55,8 @@ export default function ProfileSettingsModal({
   onProfileUpdated,
   onLogout,
   currentTheme: propTheme,
-  onThemeChange
+  onThemeChange,
+  onOpenSettings
 }) {
   const [name, setName] = useState('');
   const [savingName, setSavingName] = useState(false);
@@ -309,6 +310,27 @@ export default function ProfileSettingsModal({
             </select>
           </div>
         </div>
+
+        {/* API Keys */}
+        {onOpenSettings && (
+          <div className="pt-3 border-t border-zinc-800 flex items-center justify-between gap-3">
+            <div>
+              <div className="text-xs font-medium text-zinc-300">API keys</div>
+              <p className="text-[11px] text-zinc-500 mt-0.5">Add or remove your own provider API keys</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenSettings();
+              }}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-200 transition-colors cursor-pointer shrink-0"
+            >
+              <Key className="h-3.5 w-3.5 text-zinc-400" />
+              <span>Manage API keys</span>
+            </button>
+          </div>
+        )}
 
         {/* Account Info */}
         <div className="grid grid-cols-2 gap-2 pt-3 border-t border-zinc-800 text-xs">

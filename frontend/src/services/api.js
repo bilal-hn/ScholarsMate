@@ -570,6 +570,7 @@ export const generateLiteratureReviewAPI = async ({
   depth = 'detailed',
   model_name = null,
   custom_keys = null,
+  custom_headings = null,
   session_id = null,
 }) => {
   const { keys, activeModel } = getSavedBYOKConfig();
@@ -583,6 +584,7 @@ export const generateLiteratureReviewAPI = async ({
       depth: depth || 'detailed',
       model_name: selectedModel || null,
       custom_keys: activeKeys || {},
+      custom_headings: Array.isArray(custom_headings) ? custom_headings : null,
       session_id: session_id || null,
     });
     return response.data;
@@ -1200,6 +1202,16 @@ export const lookupAcademicIdentifierAPI = async (identifier) => {
     return response.data;
   } catch (error) {
     console.error(`Failed to lookup identifier ${identifier}:`, error.response?.data || error.message);
+    throw error;
+  }
+};
+
+export const generateLibrarySummaryAPI = async (docId) => {
+  try {
+    const response = await apiClient.post(`/library/${docId}/summary`);
+    return response.data;
+  } catch (error) {
+    console.error(`Failed to generate summary for document ${docId}:`, error.response?.data || error.message);
     throw error;
   }
 };

@@ -13,7 +13,6 @@ import {
   Upload,
   Download,
   Tag,
-  Sparkles,
   MessageSquare,
   RefreshCw,
   ExternalLink,
@@ -1065,65 +1064,49 @@ export default function LibraryView({
       {/* ROW 1: ZOTERO 7 APPLICATION TAB BAR (Height: 36px) */}
       {/* ========================================================================= */}
       {!compact && (
-      <div className="h-9 bg-zinc-950 border-b border-zinc-800 flex items-center justify-between px-2 shrink-0 select-none text-xs">
-        {/* Left: Quick Nav (Home & Chats) */}
-        <div className="flex items-center gap-1.5 shrink-0 pr-2 border-r border-zinc-800">
+      <div className="h-9 bg-zinc-950 border-b border-zinc-800 flex items-center shrink-0 select-none text-xs">
+        {/* Left: ScholarsMate logo only; width & border align directly with the Library sidebar below */}
+        <div className="w-60 h-full shrink-0 px-2.5 border-r border-zinc-800 flex items-center">
           <button
             type="button"
-            onClick={() => onNavigate?.('home')}
-            className="flex items-center gap-1.5 px-2 py-1 text-zinc-300 hover:text-zinc-100 hover:bg-zinc-900 rounded transition-colors cursor-pointer"
-            title="ScholarsMate Home"
+            onClick={() => {
+              if (activeTabId !== 'library') {
+                setActiveTabId('library');
+              } else {
+                onNavigate?.('home');
+              }
+            }}
+            className="flex items-center gap-1.5 px-1.5 py-1 text-zinc-200 hover:text-zinc-100 hover:bg-zinc-900 rounded transition-colors cursor-pointer"
+            title={activeTabId !== 'library' ? 'Return to Library' : 'ScholarsMate Home'}
           >
-            <AppLogo className="h-4.5 w-4.5 text-zinc-100" />
-            <BrandName className="hidden sm:inline-flex text-[13px] tracking-tight" />
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate ? onNavigate('chat') : onClose?.()}
-            className="flex items-center gap-1 px-2 py-1 text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900 rounded transition-colors cursor-pointer group"
-            title="Return to Your Chats"
-          >
-            <MessageSquare className="h-3 w-3 text-zinc-500 group-hover:text-zinc-200 transition-colors" />
-            <span className="font-medium text-[11px]">Your Chats</span>
+            <AppLogo className="h-4.5 w-4.5 text-zinc-100 shrink-0" />
+            <BrandName className="text-[13px] tracking-tight" />
           </button>
         </div>
 
-        {/* Center: Scrollable Open Tabs Strip (Zotero 7 Style) */}
-        <div className="flex-1 flex items-center gap-1 overflow-x-auto no-scrollbar px-2 h-full">
-          {/* Main Library Tab (Permanent) */}
-          <button
-            type="button"
-            onClick={() => setActiveTabId('library')}
-            className={`h-[30px] flex items-center gap-1.5 px-3 rounded-t-md text-[11px] font-medium transition-colors cursor-pointer shrink-0 border border-b-0 ${
-              activeTabId === 'library'
-                ? 'bg-zinc-850 text-zinc-100 border-zinc-750 shadow-sm'
-                : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/40 border-transparent'
-            }`}
-          >
-            <BookMarked className="h-3.5 w-3.5 text-zinc-300" />
-            <span>My Library</span>
-          </button>
-
-          {/* Open Paper Reading Tabs */}
+        {/* Right: Chrome-style shrinking PDF reading tabs (no horizontal scrollbar) */}
+        <div className="flex-1 min-w-0 flex items-end gap-1 px-2 h-full overflow-hidden">
           {openTabs.filter(t => t.id !== 'library').map((tab) => {
             const isActive = activeTabId === tab.id;
             return (
               <div
                 key={tab.id}
-                onClick={() => setActiveTabId(tab.id)}
-                className={`h-[30px] flex items-center gap-1.5 px-2.5 rounded-t-md text-[11px] transition-colors cursor-pointer shrink-0 border border-b-0 group ${
+                onClick={() => setActiveTabId(isActive ? 'library' : tab.id)}
+                className={`h-[30px] flex-1 min-w-[52px] max-w-[200px] flex items-center justify-between gap-1.5 px-2.5 rounded-t-md text-[11px] transition-colors cursor-pointer border border-b-0 group ${
                   isActive
                     ? 'bg-zinc-850 text-zinc-100 font-medium border-zinc-750 shadow-sm'
                     : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/40 border-transparent'
                 }`}
                 title={tab.title}
               >
-                <FileText className="h-3 w-3 text-zinc-400 shrink-0" />
-                <span className="max-w-[130px] sm:max-w-[180px] truncate">{tab.title}</span>
+                <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                  <FileText className="h-3 w-3 text-zinc-400 shrink-0" />
+                  <span className="truncate">{tab.title}</span>
+                </div>
                 <button
                   type="button"
                   onClick={(e) => handleCloseTab(e, tab.id)}
-                  className="p-0.5 rounded hover:bg-zinc-800 text-zinc-500 hover:text-zinc-200 transition-colors cursor-pointer ml-1"
+                  className="p-0.5 rounded hover:bg-zinc-800 text-zinc-500 hover:text-zinc-200 transition-colors cursor-pointer shrink-0"
                   title="Close Tab"
                 >
                   <X className="h-3 w-3" />
@@ -1462,7 +1445,7 @@ export default function LibraryView({
           </div>
 
           {/* Bottom Pane: Zotero Tag Selector */}
-          <div className="h-44 border-t border-zinc-800 bg-zinc-950/40 flex flex-col p-2 select-none">
+          <div className="h-36 border-t border-zinc-800 bg-zinc-950/40 flex flex-col p-2 select-none">
             {/* Filter Tags Input */}
             <div className="relative mb-1.5">
               <Filter className="h-3 w-3 text-zinc-500 absolute left-2 top-1/2 -translate-y-1/2" />
@@ -1503,6 +1486,19 @@ export default function LibraryView({
                 <p className="text-[10px] text-zinc-600 italic px-1 py-2">No tags available</p>
               )}
             </div>
+          </div>
+
+          {/* Dedicated Bottom Navigation: Go to Chat */}
+          <div className="shrink-0 p-2 border-t border-zinc-800 bg-zinc-950/70">
+            <button
+              type="button"
+              onClick={() => (onNavigate ? onNavigate('chat') : onClose?.())}
+              className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-medium text-zinc-200 hover:text-white transition-colors cursor-pointer"
+              title="Go to Chat"
+            >
+              <MessageSquare className="h-3.5 w-3.5 text-zinc-400" />
+              <span>Go to Chat</span>
+            </button>
           </div>
         </div>
         )}
@@ -1731,7 +1727,7 @@ export default function LibraryView({
                     className="p-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded transition-colors shadow-sm cursor-pointer flex items-center justify-center"
                     title={`Synthesize Literature Review on ${selectedIds.size} selected paper(s)`}
                   >
-                    <Sparkles className="h-3.5 w-3.5" />
+                    <BookOpen className="h-3.5 w-3.5" />
                   </button>
 
                   {/* Add to Workspace Dropdown Icon */}

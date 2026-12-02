@@ -10,19 +10,9 @@ export default function WorkspaceLoadingState() {
 
       <div className="w-full max-w-2xl flex flex-col items-center z-10 space-y-6">
         
-        {/* Orbital Constellation Core */}
-        <div className="relative flex items-center justify-center p-6">
-          {/* Outer Rotating Dashed Ring */}
-          <div className="absolute w-24 h-24 rounded-full border border-dashed border-zinc-700/60 animate-orbit-slow" />
-
-          {/* Inner Counter-Rotating Ring with Accent Satellite Nodes */}
-          <div className="absolute w-16 h-16 rounded-full border border-zinc-800 animate-orbit-reverse">
-            <div className="absolute -top-1 left-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-zinc-300 shadow-sm shadow-zinc-400/50" />
-            <div className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-full bg-zinc-500" />
-          </div>
-
-          {/* Center Pulsing Icon Badge with Signature Animated Chess Piece */}
-          <div className="relative z-10 h-14 w-14 rounded-2xl bg-zinc-900 border border-zinc-750 shadow-2xl flex items-center justify-center text-zinc-100">
+        {/* Jumping Chess Piece */}
+        <div className="relative flex items-center justify-center p-4">
+          <div className="relative z-10 flex items-center justify-center text-zinc-100">
             <ChessPieceLoader size="md" />
           </div>
         </div>

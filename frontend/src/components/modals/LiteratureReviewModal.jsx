@@ -2,16 +2,15 @@ import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   BookOpen,
   X,
-  Sparkles,
   CheckSquare,
   Square,
   Download,
   Loader2,
-  GripVertical,
   Maximize2,
   Minimize2,
   RotateCcw,
   Plus,
+  Trash2,
   FileCode,
   FileText,
   Layers,
@@ -34,6 +33,13 @@ const DEFAULT_HEADINGS = [
   'Critical Gaps & Limitations',
   'Conclusion & Future Directions',
 ];
+
+const buildInitialSections = () =>
+  DEFAULT_HEADINGS.map((title, idx) => ({
+    id: `section-${idx}`,
+    title,
+    isSub: false,
+  }));
 
 export default function LiteratureReviewModal({
   isOpen,
@@ -65,7 +71,7 @@ export default function LiteratureReviewModal({
     normalizedSelected.length > 0 ? normalizedSelected : normalizedDocList
   );
   const [researchFocus, setResearchFocus] = useState('');
-  const [customHeadings, setCustomHeadings] = useState([...DEFAULT_HEADINGS]);
+  const [sections, setSections] = useState(buildInitialSections);
   const [isGenerating, setIsGenerating] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [isExportingZip, setIsExportingZip] = useState(false);
@@ -184,19 +190,46 @@ export default function LiteratureReviewModal({
     }
   };
 
+  const handleAddSubSection = (parentIndex) => {
+    setSections((prev) => {
+      let insertAt = parentIndex + 1;
+      while (insertAt < prev.length && prev[insertAt].isSub) {
+        insertAt += 1;
+      }
+      const next = [...prev];
+      next.splice(insertAt, 0, {
+        id: `sub-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        title: '',
+        isSub: true,
+      });
+      return next;
+    });
+  };
+
+  const handleRemoveSection = (index) => {
+    setSections((prev) => prev.filter((_, idx) => idx !== index));
+  };
+
+  const handleUpdateSectionTitle = (index, value) => {
+    setSections((prev) =>
+      prev.map((sec, idx) => (idx === index ? { ...sec, title: value } : sec))
+    );
+  };
+
   const handleStartSynthesis = async () => {
     if (activePapers.length === 0 || isGenerating) return;
     setIsGenerating(true);
-    setCurrentStage('Constructing thematic taxonomy and section-level queries...');
+    setCurrentStage('Organizing sections and source excerpts...');
 
     try {
+      const expandedHeadings = sections.map((s) => s.title.trim()).filter(Boolean);
       const payload = {
         doc_names: activePapers,
         research_focus: researchFocus.trim(),
         depth: 'detailed',
         model_name: currentModel,
         custom_keys: customKeys,
-        custom_headings: customHeadings,
+        custom_headings: expandedHeadings.length > 0 ? expandedHeadings : DEFAULT_HEADINGS,
         session_id: sessionId,
       };
 
@@ -229,94 +262,18 @@ export default function LiteratureReviewModal({
     <div className="h-full w-full flex flex-col overflow-hidden bg-zinc-950">
       {/* ── Top Header Bar ── */}
       <div className={`px-3 py-2 border-b border-zinc-800 flex items-center justify-between gap-2 shrink-0 ${isPanel ? 'bg-zinc-950' : 'bg-zinc-900/60'}`}>
-        {/* Left: Icon, Title & Badge */}
-        <div className="flex items-center gap-2 min-w-0 shrink-0 max-w-[150px] sm:max-w-[200px]">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
           <BookOpen className="h-4 w-4 text-amber-400 shrink-0" />
-          <span 
+          <span
             className="text-xs font-semibold text-zinc-100 truncate"
             title={viewMode === 'monograph' ? (monograph.title || 'Literature Review') : 'Literature Review Studio'}
           >
             {viewMode === 'monograph' ? (monograph.title || 'Literature Review') : 'Literature Review Studio'}
           </span>
-          {viewMode === 'monograph' && (
-            <span className="hidden xl:inline-block text-[10px] text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 rounded-full px-1.5 py-0.5 leading-none shrink-0 font-medium">
-              Ready
-            </span>
-          )}
         </div>
 
-        {/* Center: Slideable / Scrollable Action Buttons with two-finger keypad swipe */}
-        <div 
-          className="flex-1 min-w-0 overflow-x-auto flex items-center justify-end gap-1.5 py-0.5"
-          style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
-        >
-          {viewMode === 'monograph' && (
-            <>
-              {/* Segmented display switch: XeTeX PDF Preview vs Web Reader */}
-              <div className="flex items-center bg-zinc-900 border border-zinc-800 rounded-lg p-0.5 text-[11px] shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setDocDisplayMode('pdf')}
-                  className={`flex items-center gap-1 px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
-                    docDisplayMode === 'pdf'
-                      ? 'bg-amber-400 text-zinc-950 font-semibold shadow-xs'
-                      : 'text-zinc-400 hover:text-zinc-200 font-medium'
-                  }`}
-                  title="View compiled publication-grade vector XeTeX PDF"
-                >
-                  <FileText className="h-3 w-3" />
-                  <span>XeTeX PDF</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDocDisplayMode('web')}
-                  className={`flex items-center gap-1 px-2.5 py-1 rounded-md transition-colors cursor-pointer ${
-                    docDisplayMode === 'web'
-                      ? 'bg-amber-400 text-zinc-950 font-semibold shadow-xs'
-                      : 'text-zinc-400 hover:text-zinc-200 font-medium'
-                  }`}
-                  title="View interactive HTML document reader"
-                >
-                  <Layers className="h-3 w-3" />
-                  <span>Web Reader</span>
-                </button>
-              </div>
-
-              <button
-                type="button"
-                onClick={handleNewReview}
-                className="flex items-center gap-1 px-2.5 py-1 text-[11px] text-zinc-300 hover:text-white bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 rounded-lg transition-colors cursor-pointer shrink-0 whitespace-nowrap"
-                title="Create a new review (reset to parameters)"
-              >
-                <Plus className="h-3 w-3 text-amber-400" />
-                <span>New Review</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleDownloadPDF}
-                disabled={isExporting}
-                className="flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-zinc-950 bg-amber-400 hover:bg-amber-300 rounded-lg transition-colors cursor-pointer disabled:opacity-50 shrink-0 whitespace-nowrap"
-                title="Download publication-grade vector XeTeX PDF (compiled with Tectonic)"
-              >
-                {isExporting ? <Loader2 className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />}
-                <span>{isExporting ? 'Compiling…' : 'Download PDF'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleDownloadZip}
-                disabled={isExportingZip}
-                className="flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-zinc-300 hover:text-white bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 rounded-lg transition-colors cursor-pointer disabled:opacity-50 shrink-0 whitespace-nowrap"
-                title="Download complete LaTeX Project (.zip) for Overleaf / TeXStudio"
-              >
-                {isExportingZip ? <Loader2 className="h-3 w-3 animate-spin" /> : <FileCode className="h-3 w-3 text-emerald-400" />}
-                <span>{isExportingZip ? 'Packaging…' : 'LaTeX (.zip)'}</span>
-              </button>
-            </>
-          )}
-        </div>
-
-        {/* Right: Permanent Pinned Controls (Enlarge/Minimize & Cross) */}
-        <div className="flex items-center gap-1 shrink-0 pl-1.5 border-l border-zinc-800/80 bg-inherit z-10">
+        {/* Window Controls */}
+        <div className="flex items-center gap-1 shrink-0">
           {onToggleFullscreen && (
             <button
               type="button"
@@ -339,47 +296,100 @@ export default function LiteratureReviewModal({
         </div>
       </div>
 
+      {/* Monograph Actions Toolbar (wraps cleanly at any panel width without clipping) */}
+      {viewMode === 'monograph' && (
+        <div className="px-3 py-1.5 border-b border-zinc-800/80 bg-zinc-950 flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center bg-zinc-900 border border-zinc-800 rounded-lg p-0.5 text-[11px] shrink-0">
+            <button
+              type="button"
+              onClick={() => setDocDisplayMode('pdf')}
+              className={`flex items-center gap-1 px-2.5 py-1 rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                docDisplayMode === 'pdf'
+                  ? 'bg-amber-400 text-zinc-950 font-semibold'
+                  : 'text-zinc-400 hover:text-zinc-200 font-medium'
+              }`}
+              title="View compiled PDF"
+            >
+              <FileText className="h-3 w-3" />
+              <span>PDF</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setDocDisplayMode('web')}
+              className={`flex items-center gap-1 px-2.5 py-1 rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                docDisplayMode === 'web'
+                  ? 'bg-amber-400 text-zinc-950 font-semibold'
+                  : 'text-zinc-400 hover:text-zinc-200 font-medium'
+              }`}
+              title="View interactive web reader"
+            >
+              <Layers className="h-3 w-3" />
+              <span>Reader</span>
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleNewReview}
+              className="flex items-center gap-1 px-2.5 py-1 text-[11px] text-zinc-300 hover:text-white bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+              title="Create a new review"
+            >
+              <Plus className="h-3 w-3 text-amber-400" />
+              <span>New Review</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadPDF}
+              disabled={isExporting}
+              className="flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-zinc-950 bg-amber-400 hover:bg-amber-300 rounded-lg transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              title="Download PDF"
+            >
+              {isExporting ? <Loader2 className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />}
+              <span>{isExporting ? 'Downloading…' : 'Download PDF'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadZip}
+              disabled={isExportingZip}
+              className="flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-zinc-300 hover:text-white bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 rounded-lg transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              title="Download LaTeX Project (.zip)"
+            >
+              {isExportingZip ? <Loader2 className="h-3 w-3 animate-spin" /> : <FileCode className="h-3 w-3 text-emerald-400" />}
+              <span>{isExportingZip ? 'Packaging…' : 'LaTeX (.zip)'}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* ── Mutually Exclusive View Content ── */}
       <div className="flex-1 overflow-hidden flex flex-col">
         {/* ============================================================== */}
         {/* VIEW 1: LOADING SCREEN                                        */}
         {/* ============================================================== */}
         {viewMode === 'loading' && (
-          <div className="flex-1 flex flex-col items-center justify-center text-center p-6 max-w-md mx-auto space-y-5 animate-in fade-in duration-200">
-            <div className="h-20 w-20 rounded-3xl bg-zinc-900/90 border border-zinc-800 flex items-center justify-center shadow-2xl">
-              <ChessPieceLoader size="lg" />
-            </div>
+          <div className="flex-1 flex flex-col items-center justify-center text-center p-6 max-w-md mx-auto space-y-4">
+            <ChessPieceLoader size="lg" />
             <div>
-              <h3 className="text-base font-semibold text-zinc-100">Synthesizing Literature Review</h3>
-              <p className="text-xs text-amber-400/90 font-mono mt-2">{currentStage}</p>
+              <h3 className="text-sm font-semibold text-zinc-100">Generating Literature Review</h3>
+              <p className="text-xs text-zinc-400 mt-1.5">{currentStage || 'Drafting sections...'}</p>
             </div>
             <div className="w-full bg-zinc-900 rounded-full h-1.5 overflow-hidden border border-zinc-800">
               <div className="bg-amber-400 h-full w-2/3 animate-pulse rounded-full" />
             </div>
-            <p className="text-[11px] text-zinc-500 max-w-xs leading-relaxed">
-              Performing multi-document Map-Reduce synthesis, methodological matrix cross-comparison, and bracket citation verification.
-            </p>
           </div>
         )}
 
         {/* ============================================================== */}
-        {/* VIEW 2: MONOGRAPH DOCUMENT (XeTeX PDF Preview & Web Reader)     */}
+        {/* VIEW 2: MONOGRAPH DOCUMENT (PDF Preview & Web Reader)          */}
         {/* ============================================================== */}
         {viewMode === 'monograph' && monograph && (
           docDisplayMode === 'pdf' ? (
             <div className="flex-1 w-full h-full bg-zinc-950 flex flex-col overflow-hidden relative">
               {isCompilingPreview && !pdfPreviewUrl && (
-                <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-zinc-950/90 text-center p-6 space-y-4 animate-in fade-in duration-200">
-                  <div className="h-16 w-16 rounded-2xl bg-zinc-900/90 border border-zinc-800 flex items-center justify-center shadow-xl">
-                    <ChessPieceLoader size="md" />
-                  </div>
-                  <div>
-                    <h4 className="text-sm font-semibold text-zinc-100">Compiling XeTeX Vector Monograph</h4>
-                    <p className="text-xs text-amber-400/90 font-mono mt-1.5">Executing Tectonic engine with publication page breaks...</p>
-                  </div>
-                  <p className="text-[11px] text-zinc-500 max-w-xs leading-relaxed">
-                    Generating Latin Modern Roman typography, dynamic table of contents, and booktabs tables.
-                  </p>
+                <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-zinc-950/90 text-center p-6 space-y-3">
+                  <ChessPieceLoader size="md" />
+                  <h4 className="text-sm font-medium text-zinc-200">Loading PDF...</h4>
                 </div>
               )}
 
@@ -472,7 +482,7 @@ export default function LiteratureReviewModal({
                   {monograph.sections?.map((sec, i) => (
                     <div key={i} className="latex-toc-entry flex items-baseline justify-between py-0.5">
                       <span className="font-bold mr-2 w-5 shrink-0">{sec.section_number || i + 1}</span>
-                      <span className="shrink-0">{customHeadings[i] || sec.title}</span>
+                      <span className="shrink-0">{sec.title || sections[i]?.title}</span>
                       <span className="latex-toc-dots flex-1 mx-2 border-b border-dotted border-black h-0 self-center"></span>
                       <span className="shrink-0 tabular-nums">{i + 1}</span>
                     </div>
@@ -508,7 +518,7 @@ export default function LiteratureReviewModal({
                 <div key={idx} className="pdf-section my-8">
                   <h2 className="text-[13pt] font-bold text-black tracking-tight mt-8 mb-3 flex items-baseline gap-2.5">
                     <span>{sec.section_number || idx + 1}.</span>
-                    <span>{customHeadings[idx] || sec.title}</span>
+                    <span>{sec.title || sections[idx]?.title}</span>
                   </h2>
                   <div className="text-justify leading-relaxed text-black space-y-3">
                     <ReactMarkdown
@@ -710,7 +720,7 @@ export default function LiteratureReviewModal({
                   <span className="text-xs font-medium text-zinc-200">Sections</span>
                   <button
                     type="button"
-                    onClick={() => setCustomHeadings([...DEFAULT_HEADINGS])}
+                    onClick={() => setSections(buildInitialSections())}
                     className="flex items-center gap-1 text-xs text-zinc-400 hover:text-zinc-200 transition-colors cursor-pointer"
                     title="Reset to default sections"
                   >
@@ -720,21 +730,58 @@ export default function LiteratureReviewModal({
                 </div>
 
                 <div className="space-y-2">
-                  {customHeadings.map((heading, idx) => (
-                    <div key={idx} className="flex items-center gap-2">
-                      <span className="text-xs font-mono text-zinc-500 w-5 shrink-0 tabular-nums">{idx + 1}.</span>
-                      <input
-                        type="text"
-                        value={heading}
-                        onChange={(e) => {
-                          const updated = [...customHeadings];
-                          updated[idx] = e.target.value;
-                          setCustomHeadings(updated);
-                        }}
-                        className="flex-1 text-xs bg-zinc-900 border border-zinc-800 focus:border-zinc-600 rounded-lg px-3 py-2 text-zinc-200 placeholder:text-zinc-600 focus:outline-none transition-colors"
-                      />
-                    </div>
-                  ))}
+                  {(() => {
+                    let mainNum = 0;
+                    let subNum = 0;
+                    return sections.map((sec, idx) => {
+                      if (!sec.isSub) {
+                        mainNum += 1;
+                        subNum = 0;
+                      } else {
+                        subNum += 1;
+                      }
+                      const label = sec.isSub ? `${mainNum}.${subNum}` : `${mainNum}.`;
+                      return (
+                        <div
+                          key={sec.id}
+                          className={`flex items-center gap-2 ${sec.isSub ? 'pl-6' : ''}`}
+                        >
+                          <span className="text-xs font-mono text-zinc-500 w-7 shrink-0 tabular-nums">
+                            {label}
+                          </span>
+                          <input
+                            type="text"
+                            autoFocus={sec.isSub && !sec.title}
+                            value={sec.title}
+                            placeholder={sec.isSub ? 'Sub-section title...' : 'Section title...'}
+                            onChange={(e) => handleUpdateSectionTitle(idx, e.target.value)}
+                            className="flex-1 text-xs bg-zinc-900 border border-zinc-800 focus:border-zinc-600 rounded-lg px-3 py-2 text-zinc-200 placeholder:text-zinc-600 focus:outline-none transition-colors"
+                          />
+                          {!sec.isSub ? (
+                            <button
+                              type="button"
+                              onClick={() => handleAddSubSection(idx)}
+                              className="h-8 w-8 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-400 hover:text-zinc-100 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                              title={`Add sub-section under ${sec.title || `Section ${mainNum}`}`}
+                              aria-label={`Add sub-section under ${sec.title || `Section ${mainNum}`}`}
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveSection(idx)}
+                              className="h-8 w-8 rounded-lg bg-zinc-900 hover:bg-rose-950/50 border border-zinc-800 hover:border-rose-900/60 text-zinc-400 hover:text-rose-400 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                              title="Remove sub-section"
+                              aria-label="Remove sub-section"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    });
+                  })()}
                 </div>
               </div>
 
@@ -750,7 +797,7 @@ export default function LiteratureReviewModal({
                       : 'bg-amber-400 hover:bg-amber-300 text-zinc-950 shadow-amber-500/10 cursor-pointer hover:scale-[1.01] active:scale-[0.99]'
                   }`}
                 >
-                  <Sparkles className="h-4 w-4" />
+                  <BookOpen className="h-4 w-4" />
                   <span>Generate Literature Review</span>
                 </button>
               </div>

@@ -1,6 +1,5 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { 
-  Key, 
   Settings, 
   LogOut, 
   LogIn, 
@@ -143,22 +142,7 @@ export default function AuthProfile({
 
           <div className="h-px bg-zinc-700/30 my-1 mx-1" />
 
-          {/* Action 1: Add API Key */}
-          {onOpenSettings && (
-            <button
-              type="button"
-              onClick={() => {
-                setIsMenuOpen(false);
-                onOpenSettings();
-              }}
-              className="w-full flex items-center gap-3 px-3 py-2.5 text-[14px] font-medium text-zinc-100 hover:bg-zinc-800/60 rounded-xl transition-colors cursor-pointer group text-left"
-            >
-              <Key className="h-4.5 w-4.5 stroke-[1.8] text-zinc-100 shrink-0" />
-              <span>Add API key</span>
-            </button>
-          )}
-
-          {/* Action 2: Settings (User Profile Functionality) */}
+          {/* Action 1: Settings (User Profile & API Key Settings) */}
           <button
             type="button"
             onClick={() => {
@@ -263,36 +247,36 @@ export default function AuthProfile({
           onClick={() => setIsMenuOpen((prev) => !prev)}
           aria-expanded={isMenuOpen}
           aria-label="User Profile Menu"
-          className={`w-full flex items-center p-2 rounded-2xl transition-all cursor-pointer group text-left ${
+          className={`w-full flex items-center px-2 py-1.5 rounded-xl transition-colors cursor-pointer group text-left ${
             isMenuOpen
-              ? 'bg-zinc-800/70 border border-zinc-700/50 shadow-sm'
+              ? 'bg-zinc-800/70 border border-zinc-700/50'
               : 'hover:bg-zinc-800/50 border border-transparent'
           }`}
         >
-          <div className="flex items-center gap-3 min-w-0 pr-1 w-full">
+          <div className="flex items-center gap-2.5 min-w-0 w-full">
             {user?.avatar_url ? (
               <img
                 src={user.avatar_url}
                 alt="Avatar"
-                className="w-9 h-9 rounded-full object-cover border border-zinc-700/60 shrink-0"
+                className="w-7 h-7 rounded-full object-cover border border-zinc-700/60 shrink-0"
               />
             ) : (
               <div
-                className="w-9 h-9 rounded-full flex items-center justify-center text-sm font-bold text-white shrink-0 shadow-sm transition-transform group-hover:scale-105"
+                className="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-semibold text-white shrink-0"
                 style={{ backgroundColor: '#c34e00' }}
               >
                 {getUserInitials(user?.name)}
               </div>
             )}
 
-            <div className="flex flex-col min-w-0 flex-1">
+            <div className="flex items-center justify-between gap-2 min-w-0 flex-1">
               <span
-                className="text-[14.5px] font-semibold text-zinc-100 truncate transition-colors"
+                className="text-xs font-medium text-zinc-200 truncate"
                 title={user?.name || 'User'}
               >
                 {user?.name || 'Academic Scholar'}
               </span>
-              <span className="text-xs text-zinc-400 font-normal">
+              <span className="text-[11px] text-zinc-500 shrink-0">
                 {isGuest ? 'Guest' : 'Free'}
               </span>
             </div>
@@ -307,6 +291,7 @@ export default function AuthProfile({
         currentUser={user}
         onProfileUpdated={handleProfileUpdated}
         onLogout={handleLogout}
+        onOpenSettings={onOpenSettings}
       />
     </div>
   );

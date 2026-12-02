@@ -165,11 +165,77 @@ def _execute_review_call(
 # DIRECT PIPELINE (FOR <= 5 PAPERS)
 # =============================================================================
 
+_DEFAULT_SECTION_HEADINGS = [
+    "Executive Abstract & Theoretical Foundations",
+    "Methodological Taxonomy & Architectural Frameworks",
+    "Thematic Synthesis & Cross-Domain Comparative Analysis",
+    "Empirical Benchmarks, Datasets & Quantitative Evaluation",
+    "Critical Limitations, Research Gaps & Open Trajectories",
+]
+
+
+def _normalize_custom_headings(custom_headings: Optional[List[str]]) -> List[str]:
+    if not custom_headings:
+        return []
+    return [h.strip() for h in custom_headings if isinstance(h, str) and h.strip()]
+
+
+def _format_required_sections_block(custom_headings: Optional[List[str]]) -> tuple[int, str]:
+    headings = _normalize_custom_headings(custom_headings) or list(_DEFAULT_SECTION_HEADINGS)
+    numbered = "\n".join(f"{idx}. {title}" for idx, title in enumerate(headings, start=1))
+    return len(headings), numbered
+
+
+def _reconcile_outline_sections(
+    outline: Dict[str, Any] | None,
+    custom_headings: Optional[List[str]],
+    target_docs: List[str],
+) -> Dict[str, Any]:
+    """Ensures every user-specified section heading becomes a drafted chapter in the monograph."""
+    requested = _normalize_custom_headings(custom_headings)
+    base_outline = outline if isinstance(outline, dict) else {}
+    monograph_title = base_outline.get("monograph_title") or (
+        f"Synthesis Monograph: Comparative Analysis Across {len(target_docs)} Research Papers"
+    )
+    if not requested:
+        return base_outline
+
+    raw_sections = base_outline.get("sections") or []
+    by_title = {
+        str(s.get("title", "")).strip().lower(): s
+        for s in raw_sections
+        if isinstance(s, dict) and s.get("title")
+    }
+
+    reconciled: List[Dict[str, Any]] = []
+    for idx, heading in enumerate(requested, start=1):
+        matched = by_title.get(heading.lower())
+        if not matched and idx - 1 < len(raw_sections) and isinstance(raw_sections[idx - 1], dict):
+            matched = raw_sections[idx - 1]
+        keywords = (matched.get("search_keywords") if matched else None) or [heading]
+        directive = (
+            (matched.get("focus_directive") if matched else None)
+            or f"Synthesize evidence, methods, and findings specifically addressing '{heading}'."
+        )
+        reconciled.append({
+            "section_number": idx,
+            "title": heading,
+            "focus_directive": directive,
+            "search_keywords": keywords,
+        })
+
+    return {
+        "monograph_title": monograph_title,
+        "sections": reconciled,
+    }
+
+
 def _generate_editorial_outline(
     target_docs: List[str],
     research_focus: str,
     model_name: str,
-    custom_keys: dict | None = None
+    custom_keys: dict | None = None,
+    custom_headings: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     doc_profiles = []
     for doc in target_docs:
@@ -178,10 +244,11 @@ def _generate_editorial_outline(
         doc_profiles.append(f"### Document: {doc}\n{overview_text[:1800]}")
 
     combined_overview = "\n\n".join(doc_profiles)
+    section_count, required_sections_block = _format_required_sections_block(custom_headings)
 
     planner_prompt = f"""
 You are the Lead Academic Editor structuring a formal Literature Review Monograph for ScholarsMate.
-Analyze the provided document overviews and produce a structured JSON roadmap for a comprehensive 5-section review.
+Analyze the provided document overviews and produce a structured JSON roadmap for a comprehensive {section_count}-section review covering ALL sections listed below.
 
 Included Papers in Workspace:
 {', '.join(target_docs)}
@@ -193,11 +260,7 @@ Document Overviews:
 {combined_overview}
 
 Sections Required:
-1. Executive Abstract & Theoretical Foundations
-2. Methodological Taxonomy & Architectural Frameworks
-3. Thematic Synthesis & Cross-Domain Comparative Analysis
-4. Empirical Benchmarks, Datasets & Quantitative Evaluation
-5. Critical Limitations, Research Gaps & Open Trajectories
+{required_sections_block}
 
 Output ONLY a valid JSON object matching this schema:
 {{
@@ -223,9 +286,10 @@ Output ONLY a valid JSON object matching this schema:
     )
 
     try:
-        return parse_json_object(raw_json)
+        parsed = parse_json_object(raw_json)
+        return _reconcile_outline_sections(parsed, custom_headings, target_docs)
     except Exception:
-        return {
+        fallback = {
             "monograph_title": f"Retrieval-Augmented Generation & Adaptation: A Literature Review Across {len(target_docs)} Papers",
             "sections": [
                 {
@@ -260,6 +324,7 @@ Output ONLY a valid JSON object matching this schema:
                 }
             ]
         }
+        return _reconcile_outline_sections(fallback, custom_headings, target_docs)
 
 
 def _draft_section(
@@ -415,14 +480,21 @@ Use formal academic tone with bold highlights for key takeaways.
 def _generate_direct_literature_review(
     target_docs: List[str],
     research_focus: str = "",
-    model_name: str = "gemini/gemini-2.5-flash",
-    custom_keys: dict | None = None
+    model_name: str = "bedrock/us.amazon.nova-lite-v1:0",
+    custom_keys: dict | None = None,
+    custom_headings: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     keys = custom_keys or {}
     print(f"\n[Literature Review Studio] Synthesizing Monograph across {len(target_docs)} papers using {model_name} (Direct Path)...")
 
     # 1. Outline & Structure
-    outline = _generate_editorial_outline(target_docs, research_focus, model_name, keys)
+    outline = _generate_editorial_outline(
+        target_docs,
+        research_focus,
+        model_name,
+        keys,
+        custom_headings=custom_headings,
+    )
     monograph_title = outline.get("monograph_title", f"Systematic Literature Review: Analysis of {len(target_docs)} Papers")
     sections_plan = outline.get("sections", [])
 
@@ -702,10 +774,11 @@ def _generate_clustered_editorial_outline(
     profiles_by_doc: Dict[str, Dict[str, Any]],
     research_focus: str,
     model_name: str,
-    custom_keys: dict | None = None
+    custom_keys: dict | None = None,
+    custom_headings: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """
-    Clusters papers into thematic paradigms and generates a cohesive 5-section Monograph roadmap.
+    Clusters papers into thematic paradigms and generates a cohesive Monograph roadmap.
     """
     thematic_groups: Dict[str, List[str]] = {}
     for doc in target_docs:
@@ -724,6 +797,7 @@ def _generate_clustered_editorial_outline(
         )
 
     taxonomy_overview = "\n\n".join(cluster_summaries)
+    section_count, required_sections_block = _format_required_sections_block(custom_headings)
 
     outline_prompt = f"""
 You are the Lead Academic Editor structuring a comprehensive Literature Review Monograph across {len(target_docs)} papers for ScholarsMate.
@@ -735,14 +809,10 @@ THEMATIC TAXONOMY:
 USER RESEARCH FOCUS:
 {research_focus or 'Comprehensive comparative synthesis of methodologies, architectures, benchmarks, and critical gaps.'}
 
-Produce a structured JSON roadmap for a comprehensive 5-section review that organizes, contrasts, and synthesizes these thematic clusters.
+Produce a structured JSON roadmap for a comprehensive {section_count}-section review covering ALL sections listed below that organizes, contrasts, and synthesizes these thematic clusters.
 
 Sections Required:
-1. Executive Abstract & Theoretical Foundations
-2. Methodological Taxonomy & Architectural Frameworks
-3. Thematic Synthesis & Cross-Domain Comparative Analysis
-4. Empirical Benchmarks, Datasets & Quantitative Evaluation
-5. Critical Limitations, Research Gaps & Open Trajectories
+{required_sections_block}
 
 Output ONLY a valid JSON object matching this schema:
 {{
@@ -768,9 +838,10 @@ Output ONLY a valid JSON object matching this schema:
     )
 
     try:
-        return parse_json_object(raw_json)
+        parsed = parse_json_object(raw_json)
+        return _reconcile_outline_sections(parsed, custom_headings, target_docs)
     except Exception:
-        return {
+        fallback = {
             "monograph_title": f"Synthesis Monograph: Comparative Analysis Across {len(target_docs)} Research Papers",
             "sections": [
                 {
@@ -805,6 +876,7 @@ Output ONLY a valid JSON object matching this schema:
                 }
             ]
         }
+        return _reconcile_outline_sections(fallback, custom_headings, target_docs)
 
 
 def _draft_batched_section(
@@ -906,8 +978,9 @@ STRICT ACADEMIC STYLING RULES:
 def _generate_batched_literature_review(
     target_docs: List[str],
     research_focus: str = "",
-    model_name: str = "gemini/gemini-2.5-flash",
-    custom_keys: dict | None = None
+    model_name: str = "bedrock/us.amazon.nova-lite-v1:0",
+    custom_keys: dict | None = None,
+    custom_headings: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """
     Map-Reduce literature review pipeline for large paper sets (> 5 papers).
@@ -935,7 +1008,8 @@ def _generate_batched_literature_review(
         profiles_by_doc=profiles_by_doc,
         research_focus=research_focus,
         model_name=model_name,
-        custom_keys=keys
+        custom_keys=keys,
+        custom_headings=custom_headings,
     )
     monograph_title = outline.get("monograph_title", f"Systematic Literature Review: Monograph Across {len(target_docs)} Papers")
     sections_plan = outline.get("sections", [])
@@ -1035,7 +1109,8 @@ def generate_literature_review(
     research_focus: str = "",
     depth: str = "detailed",
     model_name: Optional[str] = None,
-    custom_keys: dict | None = None
+    custom_keys: dict | None = None,
+    custom_headings: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """
     Main Literature Review entrypoint.
@@ -1062,12 +1137,14 @@ def generate_literature_review(
             target_docs=target_docs,
             research_focus=research_focus,
             model_name=target_model,
-            custom_keys=keys
+            custom_keys=keys,
+            custom_headings=custom_headings,
         )
     else:
         return _generate_batched_literature_review(
             target_docs=target_docs,
             research_focus=research_focus,
             model_name=target_model,
-            custom_keys=keys
+            custom_keys=keys,
+            custom_headings=custom_headings,
         )

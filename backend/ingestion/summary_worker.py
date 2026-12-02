@@ -5,7 +5,7 @@ import asyncio
 from typing import List, Dict, Any, Optional
 from backend.embeddings.vector_store import get_all_chunks_for_doc, search_similar_chunks
 from backend.db.document_service import save_cached_document_summary
-from backend.rag.runtime import extract_reasoning_and_content, pick_best_model_from_keys
+from backend.rag.runtime import extract_reasoning_and_content, pick_best_model_from_keys, provider_from_model
 from backend.rag.retriever import build_context_block
 from backend.rag.prompt_templates import MAIN_RAG_PROMPT
 from litellm import completion
@@ -95,16 +95,24 @@ INSTRUCTIONS FOR ADAPTIVE SUMMARY:
 """.strip()
 
     try:
-        res = completion(
-            model=model_name,
-            messages=[{"role": "user", "content": prompt}],
-            api_key=api_key,
-            max_tokens=2500,
-            drop_params=True,
-            reasoning_effort="none",  # Disables thinking token overhead for fast ~2s caching
-        )
+        is_bedrock = provider_from_model(model_name) == "bedrock"
+        call_kwargs = {
+            "model": model_name,
+            "messages": [{"role": "user", "content": prompt}],
+            "api_key": None if is_bedrock else api_key,
+            "max_tokens": 2500,
+            "drop_params": True,
+        }
+        if is_bedrock:
+            call_kwargs["aws_region_name"] = os.getenv("AWS_REGION_NAME", "us-east-1")
+        else:
+            call_kwargs["reasoning_effort"] = "none"
+
+        res = completion(**call_kwargs)
         summary_content = extract_reasoning_and_content(res).answer
-        save_cached_document_summary(doc_name, summary_content)
+        if summary_content and summary_content.strip():
+            save_cached_document_summary(doc_name, summary_content)
+        return summary_content
         print(f"[Summary Worker] Successfully cached summary for '{doc_name}' via {model_name}.")
     except Exception as e:
         print(f"[Summary Worker Error] Failed to generate summary for '{doc_name}' via {model_name}: {e}")

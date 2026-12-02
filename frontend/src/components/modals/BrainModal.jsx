@@ -297,7 +297,7 @@ export default function BrainModal({
             <div>
               <h2 className="text-sm font-semibold text-zinc-100 leading-tight">Brain</h2>
               <p className="text-xs text-zinc-500 mt-0.5">
-                Scans every 5 queries · RAG-matched across chats
+                User preferences &amp; conversation memory
               </p>
             </div>
           </div>
@@ -556,7 +556,7 @@ export default function BrainModal({
           <span>
             {activeTab === 'global'
               ? 'Global memories apply across all conversations.'
-              : 'Local memories stay tied to this chat and can be pulled into related chats via RAG.'}
+              : 'This chat’s memories stay tied to the current conversation.'}
           </span>
           {(activeTab === 'global' ? globalMemories.length > 0 : localMemories.length > 0) && (
             <button

@@ -889,6 +889,7 @@ return (
           onLogout={handleAuthChange}
           currentTheme={currentTheme}
           onThemeChange={handleThemeChange}
+          onOpenSettings={() => setIsSettingsOpen(true)}
         />
         <ThemeModal
           isOpen={isThemeModalOpen}
@@ -1010,6 +1011,7 @@ return (
           onLogout={handleAuthChange}
           currentTheme={currentTheme}
           onThemeChange={handleThemeChange}
+          onOpenSettings={() => setIsSettingsOpen(true)}
         />
         <ErrorBoundary title="Could not display Literature Review" onReset={() => setIsLitReviewOpen(false)}>
           <LiteratureReviewModal
@@ -1383,6 +1385,7 @@ return (
         onLogout={handleAuthChange}
         currentTheme={currentTheme}
         onThemeChange={handleThemeChange}
+        onOpenSettings={() => setIsSettingsOpen(true)}
       />
 
       <ThemeModal

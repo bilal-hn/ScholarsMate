@@ -7,7 +7,7 @@ import {
   Plus, 
   Edit2, 
   Trash2, 
-  Sparkles,
+  Layers,
   PenTool,
   Key,
   ArrowRight,
@@ -53,7 +53,7 @@ You are ScholarsMate's Paper Assistant, dedicated strictly to answering from the
     id: 'general',
     name: 'General Assistant',
     short_name: 'General Assistant',
-    icon: 'Sparkles',
+    icon: 'Layers',
     badge_color: 'purple',
     tagline: 'Hybrid RAG: Relates your documents to broader theory, background, & general knowledge',
     description: 'Answers questions using your documents as context while freely explaining background concepts, code, and out-of-scope topics.',
@@ -450,9 +450,9 @@ export default function ChatInterface({
 
       if (result.session_id && result.session_id !== activeSessionId) {
         setActiveSessionId(result.session_id);
-        if (onSessionCreated) {
-          onSessionCreated(result.session_id);
-        }
+      }
+      if (result.session_id && onSessionCreated && (result.session_id !== activeSessionId || (baseMessages.length === 0 && !isRegen))) {
+        onSessionCreated(result.session_id);
       }
 
       const botMsg = {
@@ -644,7 +644,7 @@ export default function ChatInterface({
       {workspaceId && availableContextPoints.length > 0 && dismissedSessionId !== activeSessionId && (
         <div className="mx-4 mt-2 mb-1 px-3 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/25 flex items-center justify-between text-xs text-zinc-200 animate-in fade-in duration-200 shrink-0 select-none">
           <div className="flex items-center gap-2 min-w-0">
-            <Sparkles className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+            <Layers className="h-3.5 w-3.5 text-amber-400 shrink-0" />
             <span className="truncate text-[11.5px]">
               Found <strong>{availableContextPoints.length}</strong> blueprint takeaway{availableContextPoints.length > 1 ? 's' : ''} from prior chats in this workspace.
             </span>

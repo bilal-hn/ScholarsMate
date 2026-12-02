@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { 
   X, 
-  Sparkles, 
   Trash2,
   Check
 } from 'lucide-react';

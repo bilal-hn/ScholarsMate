@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { X, Sparkles, Send, ArrowRight, CornerDownLeft, Copy, Check, ChevronDown, ChevronRight, Brain } from 'lucide-react';
+import { X, Send, ArrowRight, CornerDownLeft, Copy, Check, ChevronDown, ChevronRight, Brain, FileText } from 'lucide-react';
 import ChessPieceLoader from '../common/ChessPieceLoader';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -80,8 +80,8 @@ export default function InlineAskAIDrawer({
       {/* 1. Header */}
       <div className="p-4 border-b border-zinc-800 flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <div className="p-1.5 rounded-lg bg-purple-500/15 border border-purple-500/30 text-purple-400">
-            <Sparkles className="h-4 w-4" />
+          <div className="p-1.5 rounded-lg bg-zinc-800 border border-zinc-700 text-zinc-200">
+            <Brain className="h-4 w-4" />
           </div>
           <div>
             <h3 className="text-sm font-semibold text-zinc-100">In-Editor AI Assistant</h3>
@@ -100,8 +100,8 @@ export default function InlineAskAIDrawer({
 
       {/* 2. Pinned Selection Context Banner */}
       <div className="p-3.5 bg-zinc-900/60 border-b border-zinc-800/80">
-        <div className="text-[11px] font-mono text-purple-300/80 uppercase tracking-wider mb-1 flex items-center gap-1.5">
-          <Sparkles className="h-3 w-3 text-purple-400" />
+        <div className="text-[11px] font-mono text-zinc-400 uppercase tracking-wider mb-1 flex items-center gap-1.5">
+          <FileText className="h-3 w-3 text-zinc-400" />
           <span>Focal Passage:</span>
         </div>
         <p className="text-xs text-zinc-200 italic line-clamp-3 bg-zinc-950/70 p-2 rounded-lg border border-zinc-800">
@@ -202,7 +202,7 @@ export default function InlineAskAIDrawer({
           </div>
         ) : (
           <div className="flex flex-col items-center justify-center py-16 text-center text-zinc-500 gap-2">
-            <Sparkles className="h-8 w-8 text-zinc-700" />
+            <Brain className="h-7 w-7 text-zinc-700" />
             <p className="text-xs">Click a preset above or type a custom instruction below.</p>
           </div>
         )}

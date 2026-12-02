@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import {
   X,
-  Sparkles,
   Layers,
   Check,
   Loader2,
@@ -230,7 +229,7 @@ export default function NewChatModal({
               onClick={() => handleSubmit(true)}
               className="flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-zinc-950 text-xs font-semibold shadow-md transition-all cursor-pointer"
             >
-              <Sparkles className="h-3.5 w-3.5 stroke-[2.2]" />
+              <MessageSquarePlus className="h-3.5 w-3.5" />
               <span>
                 {selectedIds.size > 0
                   ? `Create with Blueprint (${selectedIds.size})`

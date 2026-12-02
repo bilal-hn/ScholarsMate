@@ -170,6 +170,7 @@ class ReviewRequest(BaseModel):
     depth: Optional[str] = "detailed"
     model_name: Optional[str] = None
     custom_keys: Optional[Dict[str, Any]] = None
+    custom_headings: Optional[List[str]] = None
     session_id: Optional[str] = None
 
 
@@ -825,33 +826,13 @@ async def delete_session_endpoint(
 # CORE RAG QUERY ENDPOINT (TENANT-SCOPED PERSISTENCE)
 # =============================================================================
 
-_TITLE_PREFIX_RE = re.compile(
-    r"^(?:how\s+(?:many|much|do\s+i|can\s+i|to)|what(?:'s|\s+is|\s+are)(?:\s+the)?|can\s+you|could\s+you|please|tell\s+me(?:\s+about)?|explain|why\s+(?:does|is|do|are)|is\s+there|are\s+there|i\s+want\s+to\s+know)\b\s*",
-    re.IGNORECASE,
-)
-_TITLE_STOPWORDS = frozenset({
-    "i", "me", "my", "we", "our", "you", "your", "a", "an", "the", "in", "on", "at",
-    "to", "for", "of", "from", "by", "with", "is", "are", "was", "were", "be", "been",
-    "can", "could", "would", "should", "will", "do", "does", "did", "have", "has",
-    "this", "that", "these", "those", "please", "about",
-})
+from backend.rag.chat_title import derive_chat_title_from_exchange, derive_concise_chat_title
+
 _DEFAULT_CHAT_TITLE_RE = re.compile(r"^(?:new\s+(?:research\s+)?chat|chat\s+\d+)$", re.IGNORECASE)
 
 
 def _generate_concise_chat_title(query: str) -> str:
-    """Derives a short, topic-focused chat title (2-4 words) from the user's opening query."""
-    cleaned = _TITLE_PREFIX_RE.sub("", (query or "").strip())
-    cleaned = re.sub(r"[?!.,;:\"'`]+$", "", cleaned).strip()
-    tokens = [t for t in re.split(r"\s+", cleaned) if t]
-    keywords = [t for t in tokens if t.lower().strip("?!.,;:") not in _TITLE_STOPWORDS]
-    chosen = (keywords or tokens)[:4]
-    if not chosen:
-        return (query or "New Research Chat").strip()[:40] or "New Research Chat"
-    formatted = [
-        t if (t.isupper() and len(t) <= 6) or any(c.isdigit() for c in t) else t.capitalize()
-        for t in chosen
-    ]
-    return " ".join(formatted)[:42]
+    return derive_concise_chat_title(query)
 
 
 @app.post("/api/query", response_model=QueryResponse)
@@ -955,6 +936,7 @@ async def query_rag(
 
         # Fallback: create fresh session linked to user
         created_session = False
+        session_obj = current_session if session_exists else None
         if not session_id or not session_exists:
             created_session = True
             new_session = await crud.create_chat_session(
@@ -965,18 +947,22 @@ async def query_rag(
                 active_mode=target_mode
             )
             session_id = new_session.id
+            session_obj = new_session
 
         # 4. Fetch history from DB or fallback to payload
         if db_messages is None:
             db_messages = await crud.get_session_messages(db, session_id)
-        if (
-            not created_session
-            and session_exists
-            and current_session
-            and len(db_messages) == 0
-            and _DEFAULT_CHAT_TITLE_RE.match((current_session.title or "").strip())
-        ):
-            current_session.title = _generate_concise_chat_title(request.query)
+        should_auto_title = bool(
+            created_session
+            or (
+                session_exists
+                and session_obj
+                and len(db_messages) == 0
+                and _DEFAULT_CHAT_TITLE_RE.match((session_obj.title or "").strip())
+            )
+        )
+        if not created_session and should_auto_title:
+            session_obj.title = _generate_concise_chat_title(request.query)
             await db.commit()
         # Never fall back to the client payload on a regenerate: it still contains the pair being replaced.
         if db_messages or regen_id:
@@ -1105,6 +1091,12 @@ async def query_rag(
                 mode_applied=applied_mode,
                 meta=telemetry_meta,
             )
+
+        if should_auto_title and session_obj and not regen_bot_msg:
+            final_title = derive_chat_title_from_exchange(request.query, result.get("answer"))
+            if final_title and final_title != session_obj.title:
+                session_obj.title = final_title
+                await db.commit()
 
         # 7. Periodic Brain Memory Consolidation (every 5 queries to avoid unnecessary LLM calls)
         # db_messages was fetched BEFORE saving this turn, so +2 accounts for
@@ -2067,8 +2059,9 @@ async def create_literature_review(
             doc_names=scoped_docs,
             research_focus=request.research_focus or "",
             depth=request.depth or "detailed",
-            model_name=request.model_name or "bedrock/us.amazon.nova-2-lite-v1:0",
+            model_name=request.model_name or "bedrock/us.amazon.nova-lite-v1:0",
             custom_keys=request.custom_keys or {},
+            custom_headings=request.custom_headings,
         )
         if "error" in result and not result.get("content"):
             raise HTTPException(status_code=400, detail=result["error"])
@@ -3394,6 +3387,37 @@ async def download_oa_pdf_endpoint(
         item=item_repr,
     )
 
+
+
+@app.post("/api/library/{doc_id}/summary", response_model=LibraryItem)
+async def generate_library_item_summary_endpoint(
+    doc_id: str,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db)
+):
+    """Generates and caches an executive TL;DR summary for a library document using Nova Lite 1."""
+    from backend.ingestion.summary_worker import generate_and_cache_summary_sync
+
+    doc = await crud.get_library_document(db, doc_id=doc_id, user_id=current_user.id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found in library.")
+
+    if not (doc.summary_cache and doc.summary_cache.strip()):
+        generated = await asyncio.to_thread(generate_and_cache_summary_sync, doc.doc_name, None)
+        if not generated or not generated.strip():
+            raise HTTPException(
+                status_code=422,
+                detail="Summary could not be generated because no indexed chunks exist for this document yet.",
+            )
+        doc = await crud.get_library_document(db, doc_id=doc_id, user_id=current_user.id)
+
+    workspaces = await crud.get_user_workspaces(db, user_id=current_user.id)
+    ws_map: Dict[str, List[Dict[str, str]]] = {}
+    for ws in workspaces:
+        for d in (ws.doc_names or []):
+            ws_map.setdefault(d, []).append({"id": ws.id, "name": ws.name})
+
+    return _build_library_item(doc, ws_map)
 
 
 @app.post("/api/library/{doc_id}/auto-enrich", response_model=LibraryItem)

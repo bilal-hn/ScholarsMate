@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, Copy, Check, Sparkles, Eye, Code, Terminal, Layers } from 'lucide-react';
+import { X, Copy, Check, Eye, Code, Terminal, Layers } from 'lucide-react';
 
 export default function PromptInspectorModal({
   isOpen,
@@ -38,7 +38,7 @@ export default function PromptInspectorModal({
     }
   };
 
-  const IconComponent = modeObj.icon || Sparkles;
+  const IconComponent = modeObj.icon || Layers;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-150">
@@ -153,7 +153,7 @@ export default function PromptInspectorModal({
                 }}
                 className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded-lg font-medium transition-colors cursor-pointer"
               >
-                <Sparkles className="h-3.5 w-3.5" />
+                <Layers className="h-3.5 w-3.5" />
                 <span>Clone as Custom Lens</span>
               </button>
             )}

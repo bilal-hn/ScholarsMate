@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   FileText,
-  Sparkles,
   Quote,
   StickyNote,
   Copy,
@@ -35,6 +34,7 @@ import {
   updateLibraryItemAPI,
   getItemCitationsAPI,
   autoEnrichDocumentAPI,
+  generateLibrarySummaryAPI,
   lookupAcademicIdentifierAPI,
   downloadItemPdfAPI,
   assignWorkspaceDocumentsAPI,
@@ -112,6 +112,39 @@ export default function LibraryInspector({
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
   const [downloadPdfError, setDownloadPdfError] = useState(null);
   const [downloadPdfSuccess, setDownloadPdfSuccess] = useState(null);
+  const [isGeneratingSummary, setIsGeneratingSummary] = useState(false);
+  const [summaryError, setSummaryError] = useState(null);
+  const summaryAttemptedRef = useRef(new Set());
+
+  const handleGenerateSummary = async () => {
+    if (!document?.id || isGeneratingSummary) return;
+    setIsGeneratingSummary(true);
+    setSummaryError(null);
+    try {
+      const updated = await generateLibrarySummaryAPI(document.id);
+      if (updated && onUpdateDocument) {
+        onUpdateDocument(updated);
+      }
+    } catch (err) {
+      setSummaryError(err.response?.data?.detail || 'Could not generate summary for this paper.');
+    } finally {
+      setIsGeneratingSummary(false);
+    }
+  };
+
+  useEffect(() => {
+    setSummaryError(null);
+    if (
+      activeTab === 'ai_summary' &&
+      document?.id &&
+      !document.summary_cache &&
+      !isGeneratingSummary &&
+      !summaryAttemptedRef.current.has(document.id)
+    ) {
+      summaryAttemptedRef.current.add(document.id);
+      handleGenerateSummary();
+    }
+  }, [activeTab, document?.id, document?.summary_cache]);
 
   // Sync state when selected document changes
   useEffect(() => {
@@ -1092,23 +1125,39 @@ export default function LibraryInspector({
         )}
 
         {/* ======================================================================= */}
-        {/* TAB 5: AI SUMMARY (TL;DR) */}
+        {/* TAB 5: SUMMARY (TL;DR) */}
         {/* ======================================================================= */}
         {activeTab === 'ai_summary' && (
           <div className="space-y-2 text-[11.5px]">
-            <div className="flex items-center gap-1.5 text-zinc-200 font-semibold text-xs">
-              <Sparkles className="h-3.5 w-3.5 text-zinc-300" />
-              <span>Instant AI Executive Summary</span>
+            <div className="flex items-center justify-between gap-2 text-zinc-200 font-semibold text-xs">
+              <div className="flex items-center gap-1.5">
+                <FileText className="h-3.5 w-3.5 text-zinc-300" />
+                <span>Executive Summary</span>
+              </div>
+              {!document.summary_cache && !isGeneratingSummary && (
+                <button
+                  type="button"
+                  onClick={handleGenerateSummary}
+                  className="text-[11px] font-medium text-zinc-300 hover:text-white px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 transition-colors cursor-pointer"
+                >
+                  Generate Summary
+                </button>
+              )}
             </div>
 
             {document.summary_cache ? (
               <div className="bg-zinc-950/80 border border-zinc-800 rounded p-2.5 leading-relaxed text-zinc-300 whitespace-pre-line text-[11.5px]">
                 {document.summary_cache}
               </div>
+            ) : isGeneratingSummary ? (
+              <div className="bg-zinc-950/40 border border-dashed border-zinc-800 rounded p-4 text-center text-zinc-400">
+                <RefreshCw className="h-4 w-4 text-zinc-400 mx-auto mb-1.5 animate-spin" />
+                <p>Generating summary...</p>
+              </div>
             ) : (
               <div className="bg-zinc-950/40 border border-dashed border-zinc-800 rounded p-4 text-center text-zinc-500">
-                <Sparkles className="h-5 w-5 text-zinc-600 mx-auto mb-1 animate-pulse" />
-                <p>Summary is being synthesized in the background...</p>
+                <FileText className="h-5 w-5 text-zinc-600 mx-auto mb-1 stroke-[1.5]" />
+                <p>{summaryError || 'No summary generated yet.'}</p>
               </div>
             )}
           </div>

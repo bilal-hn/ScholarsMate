@@ -5,9 +5,7 @@ import {
   Plus, 
   Trash2, 
   Loader2, 
-  Sparkles, 
-  AlertCircle, 
-  SlidersHorizontal 
+  AlertCircle
 } from 'lucide-react';
 import { fetchModelsFromKey, getSavedBYOKConfig, saveBYOKConfig, DEFAULT_SERVER_MODELS } from '../../services/api';
 
@@ -214,25 +212,34 @@ export default function SettingsModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
-      <div className="bg-zinc-900 border border-zinc-800 w-full max-w-lg rounded-2xl p-5 shadow-2xl space-y-4 text-zinc-100 font-sans">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+      onClick={onClose}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-zinc-950 border border-zinc-800 w-full max-w-lg rounded-2xl p-5 shadow-2xl space-y-5 text-zinc-100 font-sans"
+      >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
-          <div className="flex items-center gap-2">
-            <div className="h-6 w-6 rounded-md bg-zinc-800 border border-zinc-700 flex items-center justify-center text-zinc-100">
-              <SlidersHorizontal className="h-3.5 w-3.5" />
-            </div>
-            <h2 className="text-sm font-semibold">Add &amp; Remove API key</h2>
+        <div className="flex items-center justify-between border-b border-zinc-800 pb-4">
+          <div>
+            <h2 className="text-sm font-semibold text-zinc-100">API keys</h2>
+            <p className="text-xs text-zinc-400 mt-0.5">Connect your own provider keys for extra models</p>
           </div>
-          <button onClick={onClose} className="text-zinc-500 hover:text-zinc-300 cursor-pointer">
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-zinc-400 hover:text-zinc-100 p-1.5 rounded-lg hover:bg-zinc-800 transition-colors cursor-pointer"
+            aria-label="Close"
+          >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        {/* Section: LLM API Keys & Discovered Models */}
+        {/* Add Key Input */}
         <div className="space-y-2.5">
-          <label className="text-[11px] text-zinc-400 font-semibold uppercase tracking-wider">
-            API Keys
+          <label className="text-xs font-medium text-zinc-300 block">
+            Provider key
           </label>
 
           <div className="flex gap-2">
@@ -241,51 +248,36 @@ export default function SettingsModal({
               placeholder="Paste any API key (OpenRouter, Gemini, Groq, OpenAI...)"
               value={inputKey}
               onChange={(e) => setInputKey(e.target.value)}
-              className="flex-1 bg-zinc-950/70 border border-zinc-800 rounded-xl px-3 py-2 text-xs font-mono text-zinc-200 focus:outline-none focus:border-zinc-500"
+              onKeyDown={(e) => e.key === 'Enter' && handleAddKey()}
+              className="flex-1 bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2 text-xs font-mono text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-zinc-600 transition-colors"
             />
             <button
+              type="button"
               onClick={handleAddKey}
               disabled={loading || !inputKey.trim()}
-              className="bg-zinc-100 hover:bg-white text-zinc-950 font-semibold px-3.5 py-2 rounded-xl text-xs flex items-center gap-1.5 disabled:opacity-50 cursor-pointer transition-colors shadow-sm shrink-0"
+              className="bg-zinc-100 hover:bg-white text-zinc-950 font-medium px-3.5 py-2 rounded-lg text-xs flex items-center gap-1.5 disabled:opacity-40 cursor-pointer transition-colors shrink-0"
             >
-              {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5 stroke-[2.5]" />}
-              <span>{loading ? 'Verifying...' : 'Add Key'}</span>
+              {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+              <span>{loading ? 'Verifying...' : 'Add key'}</span>
             </button>
           </div>
 
           {error && (
-            <div className="flex items-center gap-1.5 text-xs text-rose-400 bg-rose-950/40 border border-rose-900/60 p-2.5 rounded-xl mt-1.5">
+            <div className="flex items-center gap-1.5 text-xs text-rose-400 bg-rose-950/40 border border-rose-900/60 p-2.5 rounded-lg">
               <AlertCircle className="h-3.5 w-3.5 shrink-0" />
               <span>{error}</span>
             </div>
           )}
-
-          {/* Vision OCR Guide */}
-          <div className="flex items-start gap-2 p-2.5 rounded-xl bg-zinc-950/80 border border-zinc-800 text-[11px] text-zinc-400 mt-2">
-            <Sparkles className="h-3.5 w-3.5 text-zinc-300 shrink-0 mt-0.5" />
-            <span>
-              <strong className="text-zinc-200">Vision &amp; Formula OCR Tip:</strong> For extracting text, equations, and diagrams from uploaded images, add a free Google Gemini key from{' '}
-              <a
-                href="https://aistudio.google.com/"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-zinc-200 hover:text-white underline font-medium"
-              >
-                aistudio.google.com
-              </a>{' '}
-              (Groq has decommissioned its Llama vision models).
-            </span>
-          </div>
         </div>
 
-        {/* Section 3: Configured Keys List */}
-        <div className="space-y-2.5 pt-2 border-t border-zinc-800/80">
-          <div className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wide">
-            Configured Keys ({keyList.length})
+        {/* Configured Keys List */}
+        <div className="space-y-2.5 pt-3 border-t border-zinc-800">
+          <div className="text-xs font-medium text-zinc-300">
+            Configured keys ({keyList.length})
           </div>
           {keyList.length === 0 ? (
-            <div className="text-center py-4 text-xs text-zinc-500">
-              No API keys configured yet.<br />Add a key above to automatically load its verified models.
+            <div className="text-center py-4 text-xs text-zinc-500 border border-dashed border-zinc-800 rounded-xl">
+              No API keys configured yet.
             </div>
           ) : (
             <div className="space-y-1.5 max-h-40 overflow-y-auto pr-0.5">

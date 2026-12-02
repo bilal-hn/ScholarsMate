@@ -70,6 +70,7 @@ _PROVIDER_PRIORITY = [
 # Memory extraction only produces simple JSON — heavy models waste credits and
 # burn Groq's TPM quota immediately after the main RAG call.
 _BRAIN_EXTRACTION_PRIORITY = [
+    ("bedrock",    ["bedrock", "aws"],   "bedrock/us.amazon.nova-lite-v1:0",           "AWS_SECRET_ACCESS_KEY"),
     ("groq",       ["groq"],             "groq/llama-3.1-8b-instant",                 "GROQ_API_KEY"),
     ("gemini",     ["gemini", "google"], "gemini/gemini-2.5-flash",                   "GEMINI_API_KEY"),
     ("openrouter", ["openrouter"],       "openrouter/auto",                            "OPENROUTER_API_KEY"),
@@ -77,17 +78,13 @@ _BRAIN_EXTRACTION_PRIORITY = [
     ("anthropic",  ["anthropic"],        "anthropic/claude-3-5-haiku-20241022",        "ANTHROPIC_API_KEY"),
     ("routeway",   ["routeway"],         "routeway/gemma-4-26b-a4b-it-chimerax:free",  "ROUTEWAY_API_KEY"),
     ("deepseek",   ["deepseek"],         "deepseek/deepseek-chat",                     "DEEPSEEK_API_KEY"),
-    ("bedrock",    ["bedrock", "aws"],   "bedrock/us.amazon.nova-lite-v1:0",           "AWS_SECRET_ACCESS_KEY"),
 ]
 
 
 def pick_best_model_from_keys(custom_keys: dict | None = None) -> tuple[str, str | None]:
     """
     Returns (model_id, api_key) for the best available provider given the
-    user's BYOK custom_keys.  Falls back to env-var keys if custom_keys has
-    nothing, then to the Gemini env key as the final default.
-
-    Priority order: Gemini > OpenAI > Anthropic > OpenRouter > Groq > DeepSeek
+    user's BYOK custom_keys. Falls back to Amazon Nova Lite 1 via Bedrock by default.
 
     Usage:
         model_id, api_key = pick_best_model_from_keys(custom_keys)
@@ -96,21 +93,13 @@ def pick_best_model_from_keys(custom_keys: dict | None = None) -> tuple[str, str
     keys = custom_keys or {}
 
     # 1. Check BYOK custom_keys first
-    for _name, aliases, default_model, env_var in _PROVIDER_PRIORITY:
+    for name, aliases, default_model, _env_var in _PROVIDER_PRIORITY:
         for alias in aliases:
             if alias in keys and keys[alias]:
-                return default_model, keys[alias]
+                return default_model, (None if name == "bedrock" else keys[alias])
 
-    # 2. Fall back to .env keys in the same priority order
-    for _name, _aliases, default_model, env_var in _PROVIDER_PRIORITY:
-        env_key = os.getenv(env_var)
-        if env_key:
-            if env_var == "GEMINI_API_KEY" and not env_key.startswith("AIzaSy"):
-                continue
-            return default_model, env_key
-
-    # 3. Absolute fallback — return default Amazon Nova Lite via Bedrock
-    return "bedrock/us.amazon.nova-lite-v1:0", "iam_role_authenticated"
+    # 2. Default across all tasks: Amazon Nova Lite 1 via Bedrock (uses IAM / AWS SDK env)
+    return "bedrock/us.amazon.nova-lite-v1:0", None
 
 
 def pick_brain_extraction_model(
@@ -130,31 +119,24 @@ def pick_brain_extraction_model(
         prov = provider_from_model(req_norm)
         req_key = resolve_api_key(prov, keys)
         if req_key:
+            resolved_key = None if prov == "bedrock" else req_key
             for p_name, aliases, default_model, _ in _BRAIN_EXTRACTION_PRIORITY:
                 if prov == p_name or prov in aliases:
-                    return default_model, req_key
-            return req_norm, req_key
+                    return default_model, resolved_key
+            return req_norm, resolved_key
 
     # 2. Check BYOK custom_keys against brain-priority list
-    for _name, aliases, default_model, env_var in _BRAIN_EXTRACTION_PRIORITY:
+    for name, aliases, default_model, _env_var in _BRAIN_EXTRACTION_PRIORITY:
         for alias in aliases:
             if alias in keys and keys[alias]:
-                return default_model, keys[alias]
+                return default_model, (None if name == "bedrock" else keys[alias])
 
     # 3. Check any other active provider in custom_keys
     for k, v in keys.items():
         if v:
             return f"{k}/auto", v
 
-    # 4. Fall back to .env keys (ignoring malformed keys)
-    for _name, _aliases, default_model, env_var in _BRAIN_EXTRACTION_PRIORITY:
-        env_key = os.getenv(env_var)
-        if env_key:
-            if env_var == "GEMINI_API_KEY" and not env_key.startswith("AIzaSy"):
-                continue
-            return default_model, env_key
-
-    return "bedrock/us.amazon.nova-lite-v1:0", "iam_role_authenticated"
+    return "bedrock/us.amazon.nova-lite-v1:0", None
 
 
 def provider_from_model(model_name: str | None) -> str:

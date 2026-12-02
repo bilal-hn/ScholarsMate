@@ -1,4 +1,4 @@
-import { BookmarkPlus, BookMarked, Bold, Italic, Underline, Heading2, Quote, Sparkles } from 'lucide-react';
+import { BookmarkPlus, BookMarked, Bold, Italic, Underline, Heading2, Quote, Brain } from 'lucide-react';
 
 /**
  * Floating bubble menu that appears above highlighted text selections in the Document Writer.
@@ -57,7 +57,7 @@ export default function FloatingBubbleMenu({
           className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg hover:bg-zinc-800 text-zinc-300 hover:text-purple-300 text-xs cursor-pointer transition-all active:scale-95"
           title="Ask AI about the selected text"
         >
-          <Sparkles className="h-3.5 w-3.5 text-purple-400" />
+          <Brain className="h-3.5 w-3.5 text-zinc-300" />
           <span>Ask AI</span>
         </button>
       )}

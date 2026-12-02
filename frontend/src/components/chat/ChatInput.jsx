@@ -21,7 +21,6 @@ import {
   Edit2,
   X,
   Info,
-  Sparkles,
   Loader2,
   Image,
   Brain,
@@ -895,7 +894,7 @@ export default function ChatInput({
         {visionNotice && (
           <div className="mx-2 px-3 py-1.5 rounded-md bg-zinc-800 border border-zinc-700 text-zinc-300 text-xs flex items-center justify-between gap-2 shadow-sm">
             <div className="flex items-center gap-1.5 truncate">
-              <Sparkles className="h-3.5 w-3.5 text-zinc-400 shrink-0" />
+              <Info className="h-3.5 w-3.5 text-zinc-400 shrink-0" />
               <span className="truncate">{visionNotice}</span>
               {onOpenSettings && (
                 <button
@@ -1187,7 +1186,7 @@ export default function ChatInput({
                 title={`Active Assistant: ${currentMode === 'general' || currentMode === 'teacher' ? 'General Assistant' : 'Paper Assistant'}`}
               >
                 {currentMode === 'general' || currentMode === 'teacher' ? (
-                  <Sparkles className="h-3 w-3 text-purple-400 shrink-0" />
+                  <Layers className="h-3 w-3 text-purple-400 shrink-0" />
                 ) : (
                   <FileText className="h-3 w-3 text-blue-400 shrink-0" />
                 )}
@@ -1249,7 +1248,7 @@ export default function ChatInput({
                       }`}
                     >
                       <div className="p-1 rounded-md bg-purple-500/10 text-purple-400 shrink-0 mt-0.5">
-                        <Sparkles className="h-3.5 w-3.5" />
+                        <Layers className="h-3.5 w-3.5" />
                       </div>
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center justify-between">

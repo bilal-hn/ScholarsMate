@@ -25,8 +25,8 @@ BRAIN_BATCH_EXTRACTION_PROMPT = """You are the Memory Consolidation Engine for S
 Analyze the following multi-turn research conversation window and extract 0 to 3 DURABLE takeaways.
 
 Classify each takeaway into one of two scopes:
-- "global": Long-term user preferences, research domain/focus, recurring methodology, or lasting personal workflow rules that apply across ALL future chats (e.g. "Prefers IEEE citations and concise bulleted summaries", "Researching federated learning privacy in medical imaging").
-- "chat": Decisions, experimental parameters, constraints, or paper findings specific to THIS conversation (e.g. "Selected ResNet-50 as baseline architecture", "Excluded Vision Transformers due to 4GB VRAM constraint").
+- "global": ONLY enduring user identity, background, research focus/role, formatting/citation preferences, or persistent cross-chat rules explicitly stated about the USER (e.g. "Final-year BSCS student building ScholarsMate, a RAG-based project", "Prefers concise bulleted summaries and IEEE citations"). NEVER put general textbook explanations, domain definitions, paper concepts, or topic takeaways from an assistant answer into "global".
+- "chat": Concepts learned, architecture explanations, paper findings, experimental decisions, constraints, or topic takeaways discussed in THIS conversation (e.g. "LLMs rely on transformer self-attention and next-word prediction pretraining", "Selected ResNet-50 as baseline architecture"). When in doubt between "global" and "chat", choose "chat".
 
 Recent Dialogue:
 {formatted_dialogue}

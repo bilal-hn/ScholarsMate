@@ -15,7 +15,6 @@ import {
   FilePlus2,
   Check,
   Layers,
-  Sparkles,
   Zap,
   ExternalLink,
   Image,
