@@ -91,7 +91,7 @@ export default function TopNavbar({
                 ? 'bg-zinc-800 text-zinc-100 font-semibold shadow-xs border border-zinc-700'
                 : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-850'
             }`}
-            title="Reference Library (localhost/library)"
+            title="Library"
           >
             <BookMarked className="h-3.5 w-3.5" />
             <span>Library</span>

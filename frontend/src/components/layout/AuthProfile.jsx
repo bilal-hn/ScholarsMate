@@ -253,30 +253,27 @@ export default function AuthProfile({
               : 'hover:bg-zinc-800/50 border border-transparent'
           }`}
         >
-          <div className="flex items-center gap-2.5 min-w-0 w-full">
+          <div className="flex items-center gap-2 min-w-0 w-full">
             {user?.avatar_url ? (
               <img
                 src={user.avatar_url}
                 alt="Avatar"
-                className="w-7 h-7 rounded-full object-cover border border-zinc-700/60 shrink-0"
+                className="w-5 h-5 rounded-full object-cover border border-zinc-700 shrink-0"
               />
             ) : (
-              <div
-                className="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-semibold text-white shrink-0"
-                style={{ backgroundColor: '#c34e00' }}
-              >
+              <div className="w-5 h-5 rounded-full bg-zinc-800 border border-zinc-700 flex items-center justify-center text-[9.5px] font-medium text-zinc-300 shrink-0">
                 {getUserInitials(user?.name)}
               </div>
             )}
 
             <div className="flex items-center justify-between gap-2 min-w-0 flex-1">
               <span
-                className="text-xs font-medium text-zinc-200 truncate"
+                className="text-xs text-zinc-400 group-hover:text-zinc-100 truncate transition-colors"
                 title={user?.name || 'User'}
               >
                 {user?.name || 'Academic Scholar'}
               </span>
-              <span className="text-[11px] text-zinc-500 shrink-0">
+              <span className="text-[10.5px] text-zinc-500 shrink-0">
                 {isGuest ? 'Guest' : 'Free'}
               </span>
             </div>
@@ -292,6 +289,7 @@ export default function AuthProfile({
         onProfileUpdated={handleProfileUpdated}
         onLogout={handleLogout}
         onOpenSettings={onOpenSettings}
+        onOpenAuth={onOpenAuth}
       />
     </div>
   );

@@ -94,11 +94,19 @@ export default function LiteratureReviewModal({
   const [isExporting, setIsExporting] = useState(false);
   const [isExportingZip, setIsExportingZip] = useState(false);
   const [currentStage, setCurrentStage] = useState('');
+  const [progressPercent, setProgressPercent] = useState(0);
   const [monograph, setMonograph] = useState(() => initialMonograph || null);
   const [docDisplayMode, setDocDisplayMode] = useState('pdf'); // 'pdf' (compiled XeTeX vector PDF) | 'web' (HTML reader)
   const [pdfPreviewUrl, setPdfPreviewUrl] = useState(null);
   const [isCompilingPreview, setIsCompilingPreview] = useState(false);
   const [previewCompileError, setPreviewCompileError] = useState(null);
+  const synthesisAbortRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      synthesisAbortRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     if (currentModel) {
@@ -115,14 +123,18 @@ export default function LiteratureReviewModal({
   // Automatically compile or fetch the XeTeX vector PDF for in-panel preview whenever monograph is ready
   useEffect(() => {
     let active = true;
+    let objectUrl = null;
     if (monograph && monograph.sections && monograph.sections.length > 0) {
       setIsCompilingPreview(true);
       setPreviewCompileError(null);
       fetchLiteratureReviewPdfBlobAPI(monograph)
         .then((blob) => {
+          objectUrl = URL.createObjectURL(blob);
           if (active) {
-            const url = URL.createObjectURL(blob);
-            setPdfPreviewUrl(url);
+            setPdfPreviewUrl(objectUrl);
+          } else {
+            URL.revokeObjectURL(objectUrl);
+            objectUrl = null;
           }
         })
         .catch((err) => {
@@ -140,6 +152,9 @@ export default function LiteratureReviewModal({
     }
     return () => {
       active = false;
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+      }
     };
   }, [monograph]);
 
@@ -196,6 +211,7 @@ export default function LiteratureReviewModal({
   };
 
   const handleNewReview = () => {
+    synthesisAbortRef.current?.abort();
     setMonograph(null);
     setPdfPreviewUrl(null);
   };
@@ -270,7 +286,13 @@ export default function LiteratureReviewModal({
 
   const handleStartSynthesis = async () => {
     if (activePapers.length === 0 || isGenerating) return;
+    synthesisAbortRef.current?.abort();
+    const controller = new AbortController();
+    synthesisAbortRef.current = controller;
+    const originSessionId = sessionId;
+
     setIsGenerating(true);
+    setProgressPercent(4);
     setCurrentStage('Organizing sections and source excerpts...');
 
     try {
@@ -295,22 +317,37 @@ export default function LiteratureReviewModal({
           structuredSections.length > 0
             ? structuredSections
             : DEFAULT_HEADINGS.map((t) => ({ title: t, subheadings: [] })),
-        session_id: sessionId,
+        session_id: originSessionId,
+        signal: controller.signal,
+        onProgress: ({ percent, stage }) => {
+          if (controller.signal.aborted) return;
+          if (typeof percent === 'number') setProgressPercent(percent);
+          if (stage) setCurrentStage(stage);
+        },
       };
 
       const data = await onGenerateReview(payload);
+      if (controller.signal.aborted) return;
+      setProgressPercent(100);
       setMonograph(data);
       if (onReviewGenerated) {
-        onReviewGenerated(data);
+        onReviewGenerated(data, originSessionId);
       }
       if (onSaveMonograph) {
-        onSaveMonograph(data);
+        onSaveMonograph(data, originSessionId);
       }
     } catch (err) {
+      if (err.name === 'AbortError' || err.name === 'CanceledError' || controller.signal.aborted) {
+        return;
+      }
       alert(`Synthesis Failed: ${err.message || 'Error generating review.'}`);
     } finally {
+      if (synthesisAbortRef.current === controller) {
+        synthesisAbortRef.current = null;
+      }
       setIsGenerating(false);
       setCurrentStage('');
+      setProgressPercent(0);
     }
   };
 
@@ -433,14 +470,22 @@ export default function LiteratureReviewModal({
         {/* VIEW 1: LOADING SCREEN                                        */}
         {/* ============================================================== */}
         {viewMode === 'loading' && (
-          <div className="flex-1 flex flex-col items-center justify-center text-center p-6 max-w-md mx-auto space-y-4">
+          <div className="flex-1 flex flex-col items-center justify-center text-center p-6 max-w-md mx-auto w-full space-y-4">
             <ChessPieceLoader size="lg" />
-            <div>
-              <h3 className="text-sm font-semibold text-zinc-100">Generating Literature Review</h3>
-              <p className="text-xs text-zinc-400 mt-1.5">{currentStage || 'Drafting sections...'}</p>
+            <div className="w-full space-y-1.5">
+              <div className="flex items-center justify-between text-xs text-zinc-400">
+                <h3 className="text-sm font-semibold text-zinc-100">Generating Literature Review</h3>
+                <span className="font-mono tabular-nums text-zinc-300">{Math.round(progressPercent)}%</span>
+              </div>
+              <p className="text-xs text-zinc-400 text-left min-h-[1rem]">
+                {currentStage || 'Drafting sections...'}
+              </p>
             </div>
             <div className="w-full bg-zinc-900 rounded-full h-1.5 overflow-hidden border border-zinc-800">
-              <div className="bg-amber-400 h-full w-2/3 animate-pulse rounded-full" />
+              <div
+                className="bg-amber-400 h-full rounded-full transition-all duration-300 ease-out"
+                style={{ width: `${Math.max(4, Math.min(100, progressPercent))}%` }}
+              />
             </div>
           </div>
         )}
@@ -486,55 +531,48 @@ export default function LiteratureReviewModal({
               )}
             </div>
           ) : (
-          <div className={`flex-1 overflow-y-auto ${isPanel ? 'p-3 md:p-6' : 'p-8'} flex justify-center bg-zinc-900/30`}>
+          <div className={`flex-1 overflow-y-auto ${isPanel ? 'p-3 md:p-6' : 'p-8'} bg-zinc-900/30`}>
             <div
               ref={printDocumentRef}
-              className={`w-full ${isPanel ? 'max-w-2xl px-6 py-8' : 'max-w-3xl p-12 md:p-16'} bg-white text-black shadow-2xl rounded-sm leading-relaxed`}
+              className={`mx-auto w-full h-fit ${isPanel ? 'max-w-2xl px-6 py-8' : 'max-w-3xl p-12 md:p-16'} bg-white text-black shadow-2xl rounded-sm leading-relaxed`}
               style={{
                 minHeight: '1100px',
                 fontFamily: '"Latin Modern Roman", "Computer Modern", "Times New Roman", Times, "Nimbus Roman No9 L", serif',
                 color: '#000000',
               }}
             >
-              {/* LaTeX Header (\maketitle) */}
+              {/* Header */}
               <div className="pdf-section pb-6 mb-6 text-center">
-                <span className="text-[9pt] tracking-[0.2em] uppercase font-bold text-black block mb-3">
-                  ScholarsMate Academic Monograph Series
-                </span>
                 <h1 className="text-2xl md:text-3xl font-bold text-black leading-tight mb-3 tracking-normal">
                   {monograph.title}
                 </h1>
-                <div className="text-xs text-black flex items-center justify-center gap-3 mt-2">
-                  <span>Corpus Synthesis across {(monograph.doc_names || activePapers).length} Primary Research Works</span>
-                  <span>•</span>
+                <div className="text-xs text-zinc-700 flex items-center justify-center gap-2 mt-2">
                   <span>{synthesizedDate}</span>
-                </div>
-                <div className="text-[10px] text-zinc-700 italic mt-1">
-                  ScholarsMate Automated Systematic Synthesis Engine
+                  <span>•</span>
+                  <span>{(monograph.doc_names || activePapers).length} Referenced Works</span>
                 </div>
                 <div className="w-16 h-[0.75px] bg-black mx-auto mt-4"></div>
               </div>
 
-              {/* LaTeX Abstract Block (\begin{abstract}) */}
-              <div className="pdf-section my-6 px-8 md:px-12 text-justify avoid-break">
-                <div className="text-center font-bold tracking-[0.2em] text-[9.5pt] uppercase mb-2.5 text-black">
-                  Abstract
-                </div>
-                <p className="text-[9.5pt] italic text-black leading-relaxed mb-3">
-                  {monograph.abstract ||
-                    `This monograph presents an integrative, systematic synthesis of conceptual frameworks, architectural paradigms, empirical benchmarks, and unresolved limitations across ${(monograph.doc_names || activePapers).length} primary research works indexed in the ScholarsMate workspace. By reconciling conflicting methodological taxonomies and synthesizing empirical evidence across comparative axes, this work formalizes the core tradeoffs and outlines foundational trajectories for ongoing inquiry.`}
-                </p>
-                {monograph.research_focus && (
-                  <div className="text-[9pt] text-black pt-1">
-                    <span className="font-bold not-italic">Keywords &amp; Focus Directive: </span>
-                    <span className="italic">{monograph.research_focus}</span>
+              {/* Abstract Block */}
+              {(monograph.abstract || monograph.research_focus) && (
+                <div className="pdf-section my-6 px-8 md:px-12 text-justify avoid-break">
+                  <div className="text-center font-bold tracking-[0.2em] text-[9.5pt] uppercase mb-2.5 text-black">
+                    Abstract
                   </div>
-                )}
-                <div className="text-[9pt] text-black pt-0.5">
-                  <span className="font-bold not-italic">Primary Indexed Corpus: </span>
-                  <span className="italic">{(monograph.doc_names || activePapers).join(', ')}</span>
+                  {monograph.abstract && (
+                    <p className="text-[9.5pt] italic text-black leading-relaxed mb-3">
+                      {monograph.abstract}
+                    </p>
+                  )}
+                  {monograph.research_focus && (
+                    <div className="text-[9pt] text-black pt-1">
+                      <span className="font-bold not-italic">Keywords &amp; Focus Directive: </span>
+                      <span className="italic">{monograph.research_focus}</span>
+                    </div>
+                  )}
                 </div>
-              </div>
+              )}
 
               <hr className="my-6 border-black/40" />
 
@@ -670,15 +708,30 @@ export default function LiteratureReviewModal({
                   References
                 </h2>
                 <div className="space-y-2.5 text-[9pt] text-black">
-                  {(monograph.doc_names || activePapers).map((doc, i) => (
-                    <div key={i} className="latex-bib-entry flex items-start gap-2.5 leading-relaxed">
-                      <span className="font-bold shrink-0 font-mono">[{i + 1}]</span>
-                      <div>
-                        <span className="font-semibold text-black">{doc}</span>.
-                        <span className="italic text-zinc-900"> ScholarsMate Workspace Primary Corpus</span>, {new Date().getFullYear()}.
+                  {(monograph.doc_names || activePapers).map((doc, i) => {
+                    const rawMeta = monograph.papers_metadata;
+                    const meta = Array.isArray(rawMeta)
+                      ? rawMeta.find((m) => m?.doc_name === doc) || {}
+                      : (rawMeta && typeof rawMeta === 'object' ? rawMeta[doc] : null) || {};
+                    const cleanDoc = doc.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ');
+                    const displayTitle = meta.title || cleanDoc;
+                    const displayAuthors = meta.authors ? `${meta.authors}. ` : '';
+                    const displayVenue = meta.venue ? `${meta.venue}, ` : '';
+                    const displayYear = meta.year || '';
+                    return (
+                      <div key={i} className="latex-bib-entry flex items-start gap-2.5 leading-relaxed">
+                        <span className="font-bold shrink-0 font-mono">[{i + 1}]</span>
+                        <div>
+                          {displayAuthors}
+                          <span className="font-semibold text-black">{displayTitle}</span>
+                          {(displayVenue || displayYear) && (
+                            <span className="italic text-zinc-900">. {displayVenue}{displayYear}</span>
+                          )}
+                          .
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             </div>

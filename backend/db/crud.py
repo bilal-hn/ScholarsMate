@@ -806,8 +806,20 @@ async def get_workspace_context_points(
     mem_res = await db.execute(mem_stmt)
     memories = list(mem_res.scalars().all())
 
+    # Exclude thoughts already imported/present in exclude_session_id
+    existing_in_target: set[str] = set()
+    if exclude_session_id:
+        target_stmt = select(BrainMemory.thought).where(
+            BrainMemory.session_id == exclude_session_id,
+            BrainMemory.is_active.is_(True),
+        )
+        if user_id:
+            target_stmt = target_stmt.where(BrainMemory.user_id == user_id)
+        target_res = await db.execute(target_stmt)
+        existing_in_target = {t.strip().lower() for t in target_res.scalars().all() if t}
+
     # De-duplicate by thought text to keep context clean
-    seen_thoughts = set()
+    seen_thoughts = set(existing_in_target)
     result = []
     for m in memories:
         t_clean = m.thought.strip().lower()

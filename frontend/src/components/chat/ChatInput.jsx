@@ -30,18 +30,18 @@ import QueryNavigator from './QueryNavigator';
 
 export const LENS_GUIDES = {
   assistant: {
-    what: 'Strict document RAG: 100% grounded in your uploaded materials with exact page citations [Doc, p.X].',
+    what: 'Answers only from your uploaded documents with page citations [Doc, p.X].',
     when: 'Verifying evidence, extracting specific facts, analyzing data, and citing paper sections.',
   },
   general: {
-    what: 'Hybrid research companion: Uses your papers as context while freely drawing on broad knowledge to explain concepts, code, and background theory.',
+    what: 'Uses your documents plus general knowledge for all-round help.',
     when: 'Brainstorming, explaining prerequisite math or algorithms, comparing with outside work, and answering related questions.',
   },
 };
 
 export const SLASH_COMMANDS = [
-  { cmd: '/paper', mode: 'assistant', label: 'Paper Assistant', desc: 'Strict document RAG: 100% grounded in your uploaded papers with exact citations' },
-  { cmd: '/general', mode: 'general', label: 'General Assistant', desc: 'Hybrid RAG: Relates your documents to broader theory, background, & general knowledge' },
+  { cmd: '/paper', mode: 'assistant', label: 'Paper Assistant', desc: 'Answers only from your uploaded documents with citations.' },
+  { cmd: '/general', mode: 'general', label: 'General Assistant', desc: 'Uses your documents plus general knowledge for all-round help.' },
 ];
 
 export default function ChatInput({
@@ -1229,7 +1229,7 @@ export default function ChatInput({
                           )}
                         </div>
                         <div className="text-[10.5px] text-zinc-400 mt-0.5 leading-snug">
-                          Strict document RAG: 100% grounded in your uploaded materials with exact citations.
+                          Answers only from your uploaded documents with citations.
                         </div>
                       </div>
                     </button>
@@ -1258,7 +1258,7 @@ export default function ChatInput({
                           )}
                         </div>
                         <div className="text-[10.5px] text-zinc-400 mt-0.5 leading-snug">
-                          Hybrid RAG: Relates your documents to broader theory, background, & general knowledge.
+                          Uses your documents plus general knowledge for all-round help.
                         </div>
                       </div>
                     </button>

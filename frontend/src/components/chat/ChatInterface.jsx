@@ -35,9 +35,7 @@ export const ACADEMIC_MODES = [
     id: 'assistant',
     name: 'Paper Assistant',
     short_name: 'Paper Assistant',
-    icon: 'FileText',
-    badge_color: 'blue',
-    tagline: 'Strict document RAG: 100% grounded in your uploaded papers with exact citations',
+    tagline: 'Strict document related answers only',
     description: 'Direct, evidence-locked answers strictly sourced from your documents with page citations [Doc, p.X].',
     temperature: 0.1,
     top_k: 8,
@@ -53,9 +51,7 @@ You are ScholarsMate's Paper Assistant, dedicated strictly to answering from the
     id: 'general',
     name: 'General Assistant',
     short_name: 'General Assistant',
-    icon: 'Layers',
-    badge_color: 'purple',
-    tagline: 'Hybrid RAG: Relates your documents to broader theory, background, & general knowledge',
+    tagline: 'Relates your documents for broader out of scope help',
     description: 'Answers questions using your documents as context while freely explaining background concepts, code, and out-of-scope topics.',
     temperature: 0.3,
     top_k: 6,
@@ -89,6 +85,7 @@ export default function ChatInterface({
   targetMessageIndex = null,
   onTargetMessageScrolled,
   onSessionCreated,
+  onSessionUpdated,
   onDocumentUploaded,
   onDeleteChat,
   onOpenLitReview,
@@ -451,8 +448,12 @@ export default function ChatInterface({
       if (result.session_id && result.session_id !== activeSessionId) {
         setActiveSessionId(result.session_id);
       }
-      if (result.session_id && onSessionCreated && (result.session_id !== activeSessionId || (baseMessages.length === 0 && !isRegen))) {
-        onSessionCreated(result.session_id);
+      if (result.session_id) {
+        if (onSessionCreated && (result.session_id !== activeSessionId || (baseMessages.length === 0 && !isRegen))) {
+          onSessionCreated(result.session_id);
+        } else if (onSessionUpdated) {
+          onSessionUpdated(result.session_id);
+        }
       }
 
       const botMsg = {

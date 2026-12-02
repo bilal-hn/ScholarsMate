@@ -26,7 +26,7 @@ from google.auth.transport import requests as google_requests
 # Ensure project root is added to sys.path
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
 
-from backend.db.session import init_db, get_db, engine, Base
+from backend.db.session import init_db, get_db, engine, Base, SessionLocal
 from backend.db import crud
 from backend.db.models import User, UserDocument
 from backend.db.document_service import update_schema_for_summary_cache
@@ -1098,12 +1098,10 @@ async def query_rag(
                 session_obj.title = final_title
                 await db.commit()
 
-        # 7. Periodic Brain Memory Consolidation (every 5 queries to avoid unnecessary LLM calls)
-        # db_messages was fetched BEFORE saving this turn, so +2 accounts for
-        # the user message and bot message just committed above.
+        # 7. Brain Memory Consolidation: capture Turn 1 user context/intros immediately, then every 5 turns
         total_messages_after = len(db_messages) + 2
         turn_number = total_messages_after // 2  # integer division: 2 msgs = turn 1
-        is_brain_sync_turn = turn_number > 0 and turn_number % 5 == 0
+        is_brain_sync_turn = turn_number == 1 or (turn_number > 0 and turn_number % 5 == 0)
         # Recording continues even when query injection (brain_enabled) is muted,
         # unless the user completely paused recording in the Brain window.
         if is_brain_sync_turn and getattr(request, 'brain_recording_enabled', True) and not regen_bot_msg:
@@ -2026,6 +2024,90 @@ async def get_workspace_papers_endpoint(
 # LITERATURE REVIEW STUDIO ENDPOINT
 # =============================================================================
 
+_LIT_REVIEW_JOBS: Dict[str, Dict[str, Any]] = {}
+_LIT_REVIEW_TASKS: set = set()
+_LIT_REVIEW_JOB_TTL_SECONDS = 1200
+
+
+def _prune_lit_review_jobs() -> None:
+    """Evicts completed/failed/stale in-memory literature review jobs past TTL."""
+    now = time.time()
+    expired = [
+        jid for jid, job in _LIT_REVIEW_JOBS.items()
+        if now - (job.get("finished_at") or job.get("created_at") or now) > _LIT_REVIEW_JOB_TTL_SECONDS
+    ]
+    for jid in expired:
+        _LIT_REVIEW_JOBS.pop(jid, None)
+
+
+async def _collect_papers_metadata(
+    db: AsyncSession, user_id: str, doc_names: List[str]
+) -> Dict[str, Dict[str, Any]]:
+    """Collects title/author/year/venue/doi metadata for literature review bibliography entries."""
+    import asyncio
+    library_docs = await crud.get_user_library(db, user_id=user_id)
+    by_name = {d.doc_name: d for d in library_docs}
+    uploads_root = UPLOADS_DIR.resolve()
+    meta_map: Dict[str, Dict[str, Any]] = {}
+    for name in doc_names:
+        doc = by_name.get(name)
+        meta: Dict[str, Any] = {
+            "title": getattr(doc, "title", None) if doc else None,
+            "authors": getattr(doc, "authors", None) if doc else None,
+            "year": getattr(doc, "year", None) if doc else None,
+            "venue": getattr(doc, "venue", None) if doc else None,
+            "doi": getattr(doc, "doi", None) if doc else None,
+            "url": getattr(doc, "url", None) if doc else None,
+        }
+        if not meta["title"] or not meta["authors"]:
+            try:
+                pdf_path = (UPLOADS_DIR / name).resolve()
+                if pdf_path.is_relative_to(uploads_root) and pdf_path.exists():
+                    extracted = await asyncio.to_thread(extract_bibliographic_metadata, str(pdf_path))
+                    meta["title"] = meta["title"] or extracted.get("title")
+                    meta["authors"] = meta["authors"] or extracted.get("authors")
+                    meta["year"] = meta["year"] or extracted.get("year")
+                    meta["doi"] = meta["doi"] or extracted.get("doi")
+            except Exception as meta_err:
+                print(f"[LiteratureReview] Metadata fallback for '{name}': {meta_err}")
+        meta_map[name] = {k: v for k, v in meta.items() if v}
+    return meta_map
+
+
+async def _persist_review_artifact(
+    db: AsyncSession,
+    user_id: str,
+    session_id: Optional[str],
+    result: Dict[str, Any],
+    fallback_docs: Optional[List[str]],
+) -> None:
+    if not session_id or not result or "error" in result:
+        return
+    try:
+        session = await crud.get_session_by_id(db, session_id, user_id=user_id)
+        if not session:
+            return
+        target_docs = result.get("doc_names") or fallback_docs or []
+        paper_count = len(target_docs)
+        paper_label = f"{paper_count} papers" if paper_count != 1 else "1 paper"
+        title = result.get("title") or "Literature Review"
+        msg_text = (
+            f"I have synthesized a literature review across {paper_label}: **{title}**.\n\n"
+            f"Open it in Literature Review Studio to read or download the PDF."
+        )
+        sources = [{"doc_name": d, "page_number": 1} for d in target_docs]
+        await crud.add_message(
+            db,
+            session_id=session_id,
+            sender="bot",
+            text=msg_text,
+            sources=sources,
+            meta={"type": "literature_review", "monograph": result},
+        )
+    except Exception as persist_err:
+        print(f"[LiteratureReview] Failed to persist chat artifact message: {persist_err}")
+
+
 @app.post("/api/workspace/literature-review")
 async def create_literature_review(
     request: ReviewRequest,
@@ -2034,9 +2116,6 @@ async def create_literature_review(
 ):
     """
     Generates a structured academic literature review across workspace documents.
-    Requires authentication to prevent unauthenticated API quota burn.
-    Runs the synchronous generator in a thread-pool executor so the FastAPI
-    event loop is never blocked during the multi-stage LLM pipeline.
     """
     import asyncio
     is_byok = is_byok_request(request.model_name, request.custom_keys)
@@ -2048,13 +2127,14 @@ async def create_literature_review(
             detail=f"Daily quota of {DAILY_TOKEN_LIMIT:,} tokens reached. Quota resets at midnight UTC, or add your own free API key in Settings for unlimited queries."
         )
 
-    # Only the caller's own library may be reviewed; an empty request means "all of mine".
     scoped_docs = await _scoped_doc_names(db, current_user.id, request.doc_names)
     if not scoped_docs:
         return {
             "error": "No indexed research papers found in workspace.",
             "content": "Please upload PDF documents before generating a literature review.",
         }
+
+    papers_meta = await _collect_papers_metadata(db, current_user.id, scoped_docs)
 
     try:
         result = await asyncio.to_thread(
@@ -2065,40 +2145,14 @@ async def create_literature_review(
             model_name=request.model_name or "bedrock/us.amazon.nova-lite-v1:0",
             custom_keys=request.custom_keys or {},
             custom_headings=request.custom_headings,
+            papers_metadata=papers_meta,
         )
         if "error" in result and not result.get("content"):
             raise HTTPException(status_code=400, detail=result["error"])
 
-        # Record token usage for literature review
-        review_tokens = estimate_tokens(result.get("content")) + (len(request.doc_names or []) * 2500)
+        review_tokens = estimate_tokens(result.get("content")) + (len(scoped_docs) * 2500)
         await record_token_usage(db, user_identifier, review_tokens, is_byok=is_byok)
-
-        # If session_id is provided, persist the review as an artifact card in the active chat stream
-        if request.session_id:
-            try:
-                target_docs = result.get("doc_names") or request.doc_names or []
-                paper_count = len(target_docs)
-                paper_label = f"{paper_count} papers" if paper_count != 1 else "1 paper"
-                title = result.get("title") or "Academic Literature Review Monograph"
-                msg_text = (
-                    f"I have synthesized a comprehensive literature review monograph across {paper_label}: **{title}**.\n\n"
-                    f"You can open the full academic monograph in the Studio or download the publication-grade PDF."
-                )
-                sources = [{"doc_name": d, "page_number": 1} for d in target_docs]
-                await crud.add_message(
-                    db,
-                    session_id=request.session_id,
-                    sender="bot",
-                    text=msg_text,
-                    sources=sources,
-                    meta={
-                        "type": "literature_review",
-                        "monograph": result
-                    }
-                )
-            except Exception as persist_err:
-                print(f"[LiteratureReview] Failed to persist chat artifact message: {persist_err}")
-
+        await _persist_review_artifact(db, current_user.id, request.session_id, result, scoped_docs)
         return result
     except HTTPException:
         raise
@@ -2109,6 +2163,122 @@ async def create_literature_review(
         if "currently unavailable" in err_msg or "No API key" in err_msg:
             raise HTTPException(status_code=503, detail=err_msg)
         raise HTTPException(status_code=500, detail=f"Literature review generation failed: {err_msg}")
+
+
+@app.post("/api/workspace/literature-review/start")
+async def start_literature_review_job(
+    request: ReviewRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Starts literature review synthesis asynchronously and returns a job_id for live stage polling."""
+    import asyncio
+    _prune_lit_review_jobs()
+    active_user_jobs = sum(
+        1 for j in _LIT_REVIEW_JOBS.values()
+        if j.get("user_id") == current_user.id and j.get("status") == "running"
+    )
+    if active_user_jobs >= 2:
+        raise HTTPException(
+            status_code=429,
+            detail="Another literature review is already running. Please wait for it to finish.",
+        )
+
+    is_byok = is_byok_request(request.model_name, request.custom_keys)
+    user_identifier = current_user.id if current_user and hasattr(current_user, "id") and current_user.id else "guest"
+    allowed, _used, _remaining = await check_token_quota(db, user_identifier, is_byok=is_byok)
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Daily quota of {DAILY_TOKEN_LIMIT:,} tokens reached. Quota resets at midnight UTC, or add your own free API key in Settings for unlimited queries.",
+        )
+
+    scoped_docs = await _scoped_doc_names(db, current_user.id, request.doc_names)
+    if not scoped_docs:
+        raise HTTPException(status_code=400, detail="No indexed research papers found in workspace.")
+
+    papers_meta = await _collect_papers_metadata(db, current_user.id, scoped_docs)
+    job_id = str(uuid.uuid4())
+    heading_count = len(request.custom_headings or []) or 5
+    _LIT_REVIEW_JOBS[job_id] = {
+        "user_id": current_user.id,
+        "status": "running",
+        "completed": 0,
+        "total": heading_count + 4,
+        "percent": 5,
+        "stage": "Starting literature review...",
+        "result": None,
+        "error": None,
+        "created_at": time.time(),
+        "finished_at": None,
+    }
+
+    def _on_progress(completed: int, total: int, stage: str) -> None:
+        job = _LIT_REVIEW_JOBS.get(job_id)
+        if job:
+            job["completed"] = completed
+            job["total"] = max(1, total)
+            job["percent"] = min(98, max(5, int((completed / max(1, total)) * 100)))
+            job["stage"] = stage
+
+    async def _run_job() -> None:
+        try:
+            result = await asyncio.to_thread(
+                generate_literature_review,
+                doc_names=scoped_docs,
+                research_focus=request.research_focus or "",
+                depth=request.depth or "detailed",
+                model_name=request.model_name or "bedrock/us.amazon.nova-lite-v1:0",
+                custom_keys=request.custom_keys or {},
+                custom_headings=request.custom_headings,
+                papers_metadata=papers_meta,
+                progress_callback=_on_progress,
+            )
+            if "error" in result and not result.get("content"):
+                _LIT_REVIEW_JOBS[job_id]["status"] = "failed"
+                _LIT_REVIEW_JOBS[job_id]["error"] = result["error"]
+                _LIT_REVIEW_JOBS[job_id]["finished_at"] = time.time()
+                return
+
+            async with SessionLocal() as job_db:
+                review_tokens = estimate_tokens(result.get("content")) + (len(scoped_docs) * 2500)
+                await record_token_usage(job_db, user_identifier, review_tokens, is_byok=is_byok)
+                await _persist_review_artifact(job_db, current_user.id, request.session_id, result, scoped_docs)
+
+            _LIT_REVIEW_JOBS[job_id]["status"] = "completed"
+            _LIT_REVIEW_JOBS[job_id]["percent"] = 100
+            _LIT_REVIEW_JOBS[job_id]["stage"] = "Completed"
+            _LIT_REVIEW_JOBS[job_id]["result"] = result
+            _LIT_REVIEW_JOBS[job_id]["finished_at"] = time.time()
+        except Exception as e:
+            _LIT_REVIEW_JOBS[job_id]["status"] = "failed"
+            _LIT_REVIEW_JOBS[job_id]["error"] = str(e)
+            _LIT_REVIEW_JOBS[job_id]["finished_at"] = time.time()
+
+    task = asyncio.create_task(_run_job())
+    _LIT_REVIEW_TASKS.add(task)
+    task.add_done_callback(_LIT_REVIEW_TASKS.discard)
+    return {"job_id": job_id}
+
+
+@app.get("/api/workspace/literature-review/status/{job_id}")
+async def get_literature_review_job_status(
+    job_id: str,
+    current_user: User = Depends(get_current_user),
+):
+    _prune_lit_review_jobs()
+    job = _LIT_REVIEW_JOBS.get(job_id)
+    if not job or job.get("user_id") != current_user.id:
+        raise HTTPException(status_code=404, detail="Literature review job not found.")
+    return {
+        "status": job["status"],
+        "completed": job["completed"],
+        "total": job["total"],
+        "percent": job["percent"],
+        "stage": job["stage"],
+        "result": job["result"] if job["status"] == "completed" else None,
+        "error": job["error"] if job["status"] == "failed" else None,
+    }
 
 
 @app.post("/api/workspace/literature-review/pdf")
@@ -2796,7 +2966,7 @@ async def consolidate_brain_memories_endpoint(
             if db_messages:
                 dialogue_window = [
                     {"sender": m.sender, "text": m.text}
-                    for m in db_messages[-10:]
+                    for m in db_messages[-20:]
                 ]
                 await consolidate_batch_memories_async(
                     user_id=current_user.id,

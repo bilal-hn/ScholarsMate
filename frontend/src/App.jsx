@@ -419,6 +419,11 @@ return () => window.removeEventListener('keydown', handleKeyDown);
     await fetchDocs();
   };
 
+  // Refresh user profile without resetting active workspace/session
+  const handleProfileUpdated = async () => {
+    await syncUserData();
+  };
+
   // --------------------------------------------------------------------------
   // WORKSPACE DOCUMENT ISOLATION
   // --------------------------------------------------------------------------
@@ -742,6 +747,22 @@ return () => window.removeEventListener('keydown', handleKeyDown);
     await syncUserData();
   };
 
+  const handleTouchSession = useCallback((sessionId) => {
+    if (!sessionId) return;
+    const nowIso = new Date().toISOString();
+    const touchAndSort = (list) =>
+      [...list.map((s) => (s.id === sessionId ? { ...s, updated_at: nowIso } : s))].sort(
+        (a, b) => new Date(b.updated_at || b.created_at || 0).getTime() - new Date(a.updated_at || a.created_at || 0).getTime()
+      );
+    setStandaloneChats((prev) => touchAndSort(prev));
+    setWorkspaces((prev) =>
+      prev.map((ws) => ({
+        ...ws,
+        chats: ws.chats ? touchAndSort(ws.chats) : ws.chats,
+      }))
+    );
+  }, []);
+
   const handleSelectCitation = useCallback((docName, pageNum) => {
     setActivePdf(docName);
     setTargetPage(pageNum || 1);
@@ -816,9 +837,13 @@ return () => window.removeEventListener('keydown', handleKeyDown);
     setIsWriterFullscreen(false);
   };
 
-  const handleReviewGenerated = (monograph) => {
+  const handleReviewGenerated = (monograph, originSessionId) => {
+    const targetSessionId = originSessionId !== undefined ? originSessionId : activeSessionId;
+    handleSaveMonograph(targetSessionId, monograph);
+    if (targetSessionId !== activeSessionId) {
+      return;
+    }
     setActiveMonograph(monograph);
-    handleSaveMonograph(activeSessionId, monograph);
 
     const docCount = monograph?.doc_names?.length || 0;
     const paperText = docCount === 1 ? '1 paper' : `${docCount} papers`;
@@ -899,11 +924,12 @@ return (
           isOpen={isProfileSettingsOpen}
           onClose={() => setIsProfileSettingsOpen(false)}
           currentUser={currentUser}
-          onProfileUpdated={handleAuthChange}
+          onProfileUpdated={handleProfileUpdated}
           onLogout={handleAuthChange}
           currentTheme={currentTheme}
           onThemeChange={handleThemeChange}
           onOpenSettings={() => setIsSettingsOpen(true)}
+          onOpenAuth={handleOpenAuth}
         />
         <ThemeModal
           isOpen={isThemeModalOpen}
@@ -1008,11 +1034,12 @@ return (
           isOpen={isProfileSettingsOpen}
           onClose={() => setIsProfileSettingsOpen(false)}
           currentUser={currentUser}
-          onProfileUpdated={handleAuthChange}
+          onProfileUpdated={handleProfileUpdated}
           onLogout={handleAuthChange}
           currentTheme={currentTheme}
           onThemeChange={handleThemeChange}
           onOpenSettings={() => setIsSettingsOpen(true)}
+          onOpenAuth={handleOpenAuth}
         />
         <ErrorBoundary title="Could not display Literature Review" onReset={() => setIsLitReviewOpen(false)}>
           <LiteratureReviewModal
@@ -1124,7 +1151,7 @@ return (
             onGenerateReview={handleGenerateLiteratureReview}
             initialMonograph={activeMonograph}
             onReviewGenerated={handleReviewGenerated}
-            onSaveMonograph={(data) => handleSaveMonograph(activeSessionId, data)}
+            onSaveMonograph={(data, sid) => handleSaveMonograph(sid !== undefined ? sid : activeSessionId, data)}
             mode="panel"
             isFullscreen={true}
             onToggleFullscreen={() => setIsLitReviewFullscreen(false)}
@@ -1233,6 +1260,7 @@ return (
               targetMessageIndex={targetMessageIndex}
               onTargetMessageScrolled={() => setTargetMessageIndex(null)}
               onSessionCreated={handleSessionCreated}
+              onSessionUpdated={handleTouchSession}
               onDocumentUploaded={handleDocumentUploaded}
               onDeleteChat={handleDeleteCurrentChat}
               onOpenLitReview={handleToggleLitReview}
@@ -1292,7 +1320,7 @@ return (
                   onGenerateReview={handleGenerateLiteratureReview}
                   initialMonograph={activeMonograph}
                   onReviewGenerated={handleReviewGenerated}
-                  onSaveMonograph={(data) => handleSaveMonograph(activeSessionId, data)}
+                  onSaveMonograph={(data, sid) => handleSaveMonograph(sid !== undefined ? sid : activeSessionId, data)}
                   mode="panel"
                   isFullscreen={false}
                   onToggleFullscreen={() => setIsLitReviewFullscreen(true)}
@@ -1382,11 +1410,12 @@ return (
         isOpen={isProfileSettingsOpen}
         onClose={() => setIsProfileSettingsOpen(false)}
         currentUser={currentUser}
-        onProfileUpdated={handleAuthChange}
+        onProfileUpdated={handleProfileUpdated}
         onLogout={handleAuthChange}
         currentTheme={currentTheme}
         onThemeChange={handleThemeChange}
         onOpenSettings={() => setIsSettingsOpen(true)}
+        onOpenAuth={handleOpenAuth}
       />
 
       <ThemeModal

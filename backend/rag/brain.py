@@ -22,11 +22,15 @@ logger = logging.getLogger("scholarsmate.brain")
 # Prompt: used for periodic batch consolidation (every 5 turns)
 # ---------------------------------------------------------------------------
 BRAIN_BATCH_EXTRACTION_PROMPT = """You are the Memory Consolidation Engine for ScholarsMate.
-Analyze the following multi-turn research conversation window and extract 0 to 3 DURABLE takeaways.
+Analyze the following multi-turn research conversation window and extract 0 to 3 DURABLE, concise takeaways formatted as user-session bullets.
 
 Classify each takeaway into one of two scopes:
-- "global": ONLY enduring user identity, background, research focus/role, formatting/citation preferences, or persistent cross-chat rules explicitly stated about the USER (e.g. "Final-year BSCS student building ScholarsMate, a RAG-based project", "Prefers concise bulleted summaries and IEEE citations"). NEVER put general textbook explanations, domain definitions, paper concepts, or topic takeaways from an assistant answer into "global".
-- "chat": Concepts learned, architecture explanations, paper findings, experimental decisions, constraints, or topic takeaways discussed in THIS conversation (e.g. "LLMs rely on transformer self-attention and next-word prediction pretraining", "Selected ResNet-50 as baseline architecture"). When in doubt between "global" and "chat", choose "chat".
+- "global": ONLY enduring user identity, academic background, long-term project/FYP role, formatting/citation preferences, or persistent cross-chat rules explicitly stated about the USER (e.g. "User is a final-year BSCS student building ScholarsMate, a RAG-based FYP.", "User prefers concise bulleted summaries and IEEE citations."). NEVER put general textbook explanations, domain definitions, paper concepts, or topic Q&A summaries into "global".
+- "chat": User questions paired with key takeaways, concepts learned, architectural decisions, paper findings, or constraints discussed in THIS conversation (e.g. "User asked about RAG fundamentals — main focus was chunking and vector retrieval.", "User explored transformer self-attention and LLM pretraining.", "Selected ResNet-50 as baseline architecture."). When in doubt between "global" and "chat", choose "chat".
+
+Writing Style Rules:
+- Write 1 concise sentence per memory describing what the user shared, asked, or decided (never paste raw textbook definitions or repetitive boilerplate).
+- Avoid duplicating or lightly rewording any memory already listed below under Existing Verified Memories.
 
 Recent Dialogue:
 {formatted_dialogue}
@@ -35,16 +39,16 @@ Existing Verified Memories (do NOT repeat or lightly rephrase these):
 {existing_thoughts}
 
 Instructions:
-- Only extract lasting, durable facts. Discard greetings, filler, or one-off questions.
+- Only extract lasting, durable facts. Discard greetings, filler, or one-off pleasantries.
 - If a new memory clearly UPDATES an existing one, include the updated version — the system will supersede the old one automatically.
 - If no durable facts appear in this window, return {{"memories": []}}.
 - Output MUST be valid JSON:
 {{
   "memories": [
     {{
-      "thought": "Clear declarative statement of the memory",
-      "scope": "global",
-      "category": "preference"
+      "thought": "User asked about RAG fundamentals — focused on chunking and hybrid retrieval.",
+      "scope": "chat",
+      "category": "insight"
     }}
   ]
 }}
@@ -58,13 +62,50 @@ _VALID_BLUEPRINT_CATEGORIES = {
 }
 
 _STOPWORDS = frozenset({
-    "the", "a", "an", "and", "or", "for", "to", "of", "in", "on", "with", "is", "are", "was", "were", "it", "this", "that"
+    "the", "a", "an", "and", "or", "for", "to", "of", "in", "on", "with", "is", "are", "was", "were", "it", "this", "that",
+    "user", "asked", "about", "using", "based"
 })
+
+_GLOBAL_USER_ANCHOR_RE = re.compile(
+    r"\b(user is|user's (?:fyp|project|research|background|role|goal)|student|fyp|final[- ]year|bscs|mscs|phd|prefers?|preference|citation|always|never|working on|building|research focus)\b",
+    re.I,
+)
+_CHAT_SESSION_TOPIC_RE = re.compile(
+    r"\b(user asked|asked about|in this (?:chat|session)|overview of|basic working)\b",
+    re.I,
+)
+
+
+def _enforce_memory_scope(thought: str, raw_scope: Optional[str]) -> str:
+    """Keep general concept/interaction summaries in 'chat'; allow 'global' only for user profile/preferences."""
+    scope = (raw_scope or "chat").lower().strip()
+    if scope != "global":
+        return "chat"
+    if _CHAT_SESSION_TOPIC_RE.search(thought):
+        return "chat"
+    if not _GLOBAL_USER_ANCHOR_RE.search(thought):
+        return "chat"
+    return "global"
+
+
+def _content_tokens(text: str) -> set[str]:
+    return {
+        tok for tok in re.findall(r"[a-z0-9]{3,}", text.lower())
+        if tok not in _STOPWORDS
+    }
 
 
 def _is_similar(a: str, b: str, threshold: float = 0.72) -> bool:
-    """Returns True if two memory strings are semantically close (≥ threshold)."""
-    return SequenceMatcher(None, a.lower(), b.lower()).ratio() >= threshold
+    """Returns True if two memory strings are semantically close (>= threshold or high token overlap)."""
+    if SequenceMatcher(None, a.lower(), b.lower()).ratio() >= threshold:
+        return True
+    toks_a = _content_tokens(a)
+    toks_b = _content_tokens(b)
+    if len(toks_a) >= 4 and len(toks_b) >= 4:
+        union = toks_a | toks_b
+        if union and (len(toks_a & toks_b) / len(union)) >= 0.65:
+            return True
+    return False
 
 
 def _cosine_similarity(vec_a: List[float], vec_b: List[float]) -> float:
@@ -234,14 +275,14 @@ async def consolidate_batch_memories_async(
         if not formatted_dialogue.strip():
             return
 
-        # 2. Fetch existing memories (single DB session, reused for both dedup and persist)
+        # 2. Fetch existing active memories across global + current chat/workspace for dedup
         async with SessionLocal() as db:
             current_existing = await crud.get_brain_memories(
-                db, user_id=user_id, workspace_id=workspace_id, session_id=session_id
+                db, user_id=user_id, workspace_id=workspace_id, session_id=session_id, active_only=True
             )
             existing_list = [
-                f"- {m.thought} (category: {m.category})"
-                for m in current_existing[:20]
+                f"- {m.thought} (scope: {m.scope}, category: {m.category})"
+                for m in current_existing[:25]
             ]
             existing_str = "\n".join(existing_list) if existing_list else "None yet."
 
@@ -278,14 +319,13 @@ async def consolidate_batch_memories_async(
             if not new_memories:
                 return
 
-            # 4. Persist with category-scoped superseding dedup
+            # 4. Persist with deterministic scope enforcement + deduplication
             for mem in new_memories:
                 thought = mem.get("thought", "").strip()
                 if not thought or len(thought) < 6:
                     continue
 
-                raw_scope = (mem.get("scope") or "chat").lower().strip()
-                scope = "global" if raw_scope == "global" else "chat"
+                scope = _enforce_memory_scope(thought, mem.get("scope"))
                 target_session_id = None if scope == "global" else session_id
                 target_workspace_id = None if scope == "global" else workspace_id
 
@@ -293,35 +333,40 @@ async def consolidate_batch_memories_async(
                 if category not in ("decision", "finding", "constraint", "milestone", "preference", "insight", "directive"):
                     category = "decision"
 
-                # Check for exact duplicate first (fast path)
+                # Check exact duplicate first (fast path)
                 existing_thoughts_lower = {m.thought.lower().strip() for m in current_existing}
                 if thought.lower() in existing_thoughts_lower:
                     continue
 
-                # Category-scoped superseding: look for a similar memory in the same category & scope
-                same_category = [
-                    m for m in current_existing
-                    if m.category == category and m.scope == scope
-                ]
+                # Global memories dedup across all categories; chat/workspace memories dedup within same category
+                candidates = (
+                    [m for m in current_existing if m.scope == "global"]
+                    if scope == "global"
+                    else [m for m in current_existing if m.scope in ("chat", "workspace") and m.category == category]
+                )
                 superseded = False
-                for existing_mem in same_category:
+                for existing_mem in candidates:
                     if _is_similar(thought, existing_mem.thought):
                         await crud.update_brain_memory(
                             db=db,
                             memory_id=existing_mem.id,
                             user_id=user_id,
                             thought=thought,
+                            category=category,
                             is_active=True,
                         )
+                        old_thought = existing_mem.thought
+                        existing_mem.thought = thought
+                        existing_mem.category = category
                         logger.info(
                             f"[Brain] Updated {scope} memory for {user_id}: [{category}] "
-                            f"'{existing_mem.thought}' → '{thought}'"
+                            f"'{old_thought}' → '{thought}'"
                         )
                         superseded = True
                         break
 
                 if not superseded:
-                    await crud.add_brain_memory(
+                    created_mem = await crud.add_brain_memory(
                         db=db,
                         user_id=user_id,
                         thought=thought,
@@ -331,6 +376,7 @@ async def consolidate_batch_memories_async(
                         session_id=target_session_id,
                         is_active=True,
                     )
+                    current_existing.append(created_mem)
                     logger.info(
                         f"[Brain] Learned new {scope} memory for {user_id}: [{category}] {thought}"
                     )

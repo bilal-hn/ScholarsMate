@@ -1,16 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { 
-  User, 
   X, 
   Check, 
   Loader2, 
   Key,
-  ShieldCheck, 
-  BookOpen, 
   LogOut, 
-  Calendar,
-  Layers,
-  FileText,
+  LogIn,
   Sun,
   Moon,
   Flame
@@ -56,7 +51,8 @@ export default function ProfileSettingsModal({
   onLogout,
   currentTheme: propTheme,
   onThemeChange,
-  onOpenSettings
+  onOpenSettings,
+  onOpenAuth
 }) {
   const [name, setName] = useState('');
   const [savingName, setSavingName] = useState(false);
@@ -140,6 +136,8 @@ export default function ProfileSettingsModal({
       })
     : 'Active Scholar';
 
+  const isGuest = !currentUser || currentUser.is_guest || !currentUser.email;
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
@@ -147,10 +145,10 @@ export default function ProfileSettingsModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="bg-zinc-950 border border-zinc-800 w-full max-w-lg rounded-2xl p-5 shadow-2xl space-y-5 text-zinc-100 font-sans max-h-[90vh] overflow-y-auto"
+        className="bg-zinc-950 border border-zinc-800 w-full max-w-lg rounded-2xl shadow-2xl text-zinc-100 font-sans max-h-[88vh] flex flex-col overflow-hidden"
       >
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-zinc-800 pb-4">
+        {/* Fixed Header */}
+        <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-4 shrink-0">
           <div>
             <h2 className="text-sm font-semibold text-zinc-100">Profile &amp; settings</h2>
             <p className="text-xs text-zinc-400 mt-0.5">Account, appearance, and research defaults</p>
@@ -164,6 +162,9 @@ export default function ProfileSettingsModal({
             <X className="h-4 w-4" />
           </button>
         </div>
+
+        {/* Scrollable Body (padded top & bottom so scrolled text never hits modal edges) */}
+        <div className="flex-1 overflow-y-auto px-5 py-5 space-y-5">
 
         {/* User Overview */}
         <div className="flex items-center gap-3 p-3 rounded-xl bg-zinc-900/60 border border-zinc-800">
@@ -179,7 +180,7 @@ export default function ProfileSettingsModal({
                 {currentUser?.name || 'Academic Scholar'}
               </span>
               <span className="text-[11px] text-zinc-400 font-mono">
-                Free
+                {isGuest ? 'Guest' : 'Free'}
               </span>
             </div>
             <div className="text-xs text-zinc-400 truncate mt-0.5">
@@ -198,12 +199,13 @@ export default function ProfileSettingsModal({
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Your name"
-              className="flex-1 bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2 text-xs text-zinc-100 focus:outline-none focus:border-zinc-600 transition-colors"
+              disabled={isGuest}
+              placeholder={isGuest ? 'Sign in to customize display name' : 'Your name'}
+              className="flex-1 bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-2 text-xs text-zinc-100 focus:outline-none focus:border-zinc-600 transition-colors disabled:opacity-50"
             />
             <button
               type="submit"
-              disabled={savingName || !name.trim() || name.trim() === currentUser?.name}
+              disabled={isGuest || savingName || !name.trim() || name.trim() === currentUser?.name}
               className="bg-zinc-100 hover:bg-white disabled:opacity-40 disabled:hover:bg-zinc-100 text-zinc-950 font-medium px-4 py-2 rounded-lg text-xs flex items-center gap-1.5 cursor-pointer transition-colors"
             >
               {savingName ? (
@@ -336,24 +338,43 @@ export default function ProfileSettingsModal({
         <div className="grid grid-cols-2 gap-2 pt-3 border-t border-zinc-800 text-xs">
           <div className="p-2.5 rounded-xl bg-zinc-900/50 border border-zinc-800">
             <div className="text-[11px] text-zinc-500">Plan</div>
-            <div className="font-medium text-zinc-200 mt-0.5">Free</div>
+            <div className="font-medium text-zinc-200 mt-0.5">{isGuest ? 'Guest' : 'Free'}</div>
           </div>
           <div className="p-2.5 rounded-xl bg-zinc-900/50 border border-zinc-800">
             <div className="text-[11px] text-zinc-500">Member since</div>
             <div className="font-medium text-zinc-200 mt-0.5 tabular-nums">{formattedDate}</div>
           </div>
         </div>
+        </div>
 
-        {/* Bottom Actions */}
-        <div className="pt-3 border-t border-zinc-800 flex items-center justify-between">
-          <button
-            type="button"
-            onClick={handleLogoutClick}
-            className="flex items-center gap-2 px-3 py-1.5 text-xs font-medium text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 rounded-lg transition-colors cursor-pointer"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            <span>Log out</span>
-          </button>
+        {/* Fixed Footer */}
+        <div className="px-5 py-3.5 border-t border-zinc-800 bg-zinc-950 flex items-center justify-between shrink-0">
+          {isGuest ? (
+            onOpenAuth ? (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenAuth('login');
+                }}
+                className="flex items-center gap-2 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:text-white bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 rounded-lg transition-colors cursor-pointer"
+              >
+                <LogIn className="h-3.5 w-3.5" />
+                <span>Sign in</span>
+              </button>
+            ) : (
+              <span className="text-xs text-zinc-500">Guest session</span>
+            )
+          ) : (
+            <button
+              type="button"
+              onClick={handleLogoutClick}
+              className="flex items-center gap-2 px-3 py-1.5 text-xs font-medium text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 rounded-lg transition-colors cursor-pointer"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>Log out</span>
+            </button>
+          )}
 
           <button
             type="button"

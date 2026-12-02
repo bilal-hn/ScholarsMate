@@ -745,7 +745,7 @@ export default function DocumentSidebar({
                 }`}
               >
                 <BookMarked className={`h-3 w-3 ${isLibraryActive ? 'text-zinc-200' : 'text-zinc-500 group-hover:text-zinc-200'} transition-colors`} />
-                <span>Reference Library</span>
+                <span>Library</span>
               </button>
             )}
           </div>
@@ -999,10 +999,10 @@ export default function DocumentSidebar({
 
                         {/* Indented Child Chats List */}
                         {isExpanded && (
-                          <div className="pl-2.5 pr-1 pb-1 pt-0.5 space-y-0.5">
+                          <div className="ml-3.5 pl-2.5 border-l border-zinc-800 space-y-0.5 py-0.5 pr-1">
                             {chats.length === 0 ? (
-                              <div className="text-[10.5px] text-zinc-500 italic py-0.5 px-2">
-                                No chats yet. Click + to add.
+                              <div className="text-[11px] text-zinc-500 py-1 px-2">
+                                No chats yet
                               </div>
                             ) : (
                               chats.map((chat) => {
@@ -1014,17 +1014,16 @@ export default function DocumentSidebar({
                                     key={chat.id}
                                     onClick={() => onSelectWorkspaceChat(ws.id, chat.id)}
                                     onContextMenu={(e) => handleContextMenu(e, 'chat', chat.id, ws.id)}
-                                    className={`group/chat flex items-center justify-between pl-2 pr-1 py-1 rounded-md text-[11px] cursor-pointer transition-colors relative border-l-2 ${
+                                    className={`group/chat flex items-center justify-between px-2 py-1.5 rounded-lg text-xs cursor-pointer transition-colors relative ${
                                       isActive
-                                        ? 'bg-zinc-800 text-zinc-100 font-medium border-zinc-400'
-                                        : 'border-transparent hover:border-zinc-600 text-zinc-300 hover:text-zinc-100 hover:bg-zinc-800/40'
+                                        ? 'bg-zinc-800 text-zinc-100 font-medium'
+                                        : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/40'
                                     }`}
                                   >
-                                    <div className="flex items-center gap-1.5 truncate min-w-0 pr-1 flex-1">
-                                      <span className="text-zinc-600 font-mono text-[10px] select-none">|_</span>
+                                    <div className="flex items-center gap-2 truncate min-w-0 pr-1 flex-1">
                                       <MessageSquare
-                                        className={`h-2.5 w-2.5 shrink-0 ${
-                                          isActive ? 'text-zinc-100' : 'text-zinc-500 group-hover/chat:text-zinc-100'
+                                        className={`h-3.5 w-3.5 shrink-0 ${
+                                          isActive ? 'text-zinc-100' : 'text-zinc-500 group-hover/chat:text-zinc-200'
                                         }`}
                                       />
 

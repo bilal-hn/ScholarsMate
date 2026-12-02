@@ -41,7 +41,7 @@ export default function FloatingBubbleMenu({
           onClick={onCiteLibrary}
           className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg hover:bg-zinc-800 text-zinc-300 hover:text-amber-300 text-xs cursor-pointer transition-all active:scale-95"
           aria-label="Cite from library"
-          title="Browse Reference Library & Cite"
+          title="Browse Library & Cite"
         >
           <BookMarked className="h-3.5 w-3.5 text-amber-400" />
           <span>Library</span>

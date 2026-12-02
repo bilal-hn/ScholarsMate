@@ -4,7 +4,7 @@ from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sess
 from backend.db.session import Base
 from backend.db.models import User, ChatSession, Workspace, BrainMemory
 from backend.db import crud
-from backend.rag.brain import build_brain_context, consolidate_batch_memories_async
+from backend.rag.brain import _enforce_memory_scope, build_brain_context, consolidate_batch_memories_async
 
 TEST_DB_URL = "sqlite+aiosqlite:///:memory:"
 
@@ -109,6 +109,15 @@ async def test_brain_consolidation_and_context_pull():
         assert "Skeletal muscle hypertrophy" in c2_context
         assert "Titin kinase" in c2_context
 
+        # Verify already-imported points are not offered again for Chat 2
+        remaining_points = await crud.get_workspace_context_points(
+            db,
+            workspace_id=workspace_id,
+            exclude_session_id=session_2,
+            user_id=user_id,
+        )
+        assert remaining_points == []
+
     await engine.dispose()
 
 
@@ -159,5 +168,95 @@ async def test_brain_rag_pulls_relevant_global_and_cross_chat_memories():
         assert "ResNet-50 baseline" in ctx  # cross-chat pulled via RAG
         assert "IEEE citations" in ctx  # global
         assert "PostgreSQL for billing" not in ctx  # unrelated cross-chat excluded
+
+    await engine.dispose()
+
+
+def test_enforce_memory_scope_keeps_topics_in_chat_and_profile_in_global():
+    assert _enforce_memory_scope(
+        "User is a final-year BSCS student working on ScholarsMate, a RAG FYP.", "global"
+    ) == "global"
+    assert _enforce_memory_scope(
+        "User prefers concise bullet points in every session.", "global"
+    ) == "global"
+    assert _enforce_memory_scope(
+        "User selected ResNet-50 as baseline architecture.", "global"
+    ) == "chat"
+    assert _enforce_memory_scope(
+        "RAG combines dense retrieval with generative LLMs to reduce hallucinations.", "global"
+    ) == "chat"
+    assert _enforce_memory_scope(
+        "User asked about RAG fundamentals — main focus was chunking strategies.", "global"
+    ) == "chat"
+
+
+@pytest.mark.anyio
+async def test_brain_consolidation_dedups_global_memories_across_categories():
+    engine = create_async_engine(TEST_DB_URL, echo=False)
+    async_session = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    user_id = "test_dedup_user"
+    s1 = "chat_1"
+    s2 = "chat_2"
+
+    async with async_session() as db:
+        db.add(User(id=user_id, email="dedup@example.com"))
+        db.add_all([
+            ChatSession(id=s1, title="Chat 1", user_id=user_id),
+            ChatSession(id=s2, title="Chat 2", user_id=user_id),
+        ])
+        await db.commit()
+        await crud.add_brain_memory(
+            db,
+            user_id=user_id,
+            thought="User is a final-year BSCS student building ScholarsMate, a RAG-based FYP.",
+            scope="global",
+            category="insight",
+            is_active=True,
+        )
+
+    mock_json = """{
+      "memories": [
+        {
+          "thought": "Final-year BSCS student building ScholarsMate, a RAG-based FYP",
+          "scope": "global",
+          "category": "preference"
+        },
+        {
+          "thought": "User asked about LLM transformer pretraining — focused on attention mechanisms.",
+          "scope": "global",
+          "category": "finding"
+        }
+      ]
+    }"""
+
+    class MockResp:
+        class Choice:
+            class Msg:
+                content = mock_json
+            message = Msg()
+        choices = [Choice()]
+
+    with patch("backend.rag.generator._execute_completion_with_fallback", return_value=MockResp()), \
+         patch("backend.rag.brain.SessionLocal", async_session):
+        await consolidate_batch_memories_async(
+            user_id=user_id,
+            session_id=s2,
+            dialogue_window=[
+                {"sender": "user", "text": "I'm a final year BSCS student working on ScholarsMate. Tell me about transformers."},
+                {"sender": "assistant", "text": "Transformers use self-attention."},
+            ],
+            model_name="bedrock/us.amazon.nova-lite-v1:0",
+            custom_keys={},
+        )
+
+    async with async_session() as db:
+        globals_only = await crud.get_brain_memories(db, user_id=user_id, scope="global", active_only=True)
+        chats_only = await crud.get_brain_memories(db, user_id=user_id, scope="chat", session_id=s2, active_only=True)
+        assert len(globals_only) == 1
+        assert len(chats_only) == 1
+        assert "transformer pretraining" in chats_only[0].thought
 
     await engine.dispose()

@@ -114,14 +114,14 @@ export default function LibraryCitationDrawer({
         {loading ? (
           <div className="flex flex-col items-center justify-center py-20 text-center text-zinc-400 gap-3">
             <ChessPieceLoader size="md" />
-            <p className="text-xs">Loading reference library...</p>
+            <p className="text-xs">Loading library...</p>
           </div>
         ) : filteredItems.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-20 text-center text-zinc-500 gap-2">
             <BookOpen className="h-8 w-8 text-zinc-700" />
             <p className="text-xs font-medium text-zinc-400">No matching library documents.</p>
             <p className="text-[11px] text-zinc-600 max-w-xs">
-              Upload papers or add them by DOI / arXiv in your Reference Library.
+              Upload papers or add them by DOI / arXiv in your Library.
             </p>
           </div>
         ) : (

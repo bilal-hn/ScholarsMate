@@ -14,10 +14,16 @@ from backend.rag.chat_title import (
     extract_main_heading,
 )
 from backend.rag.generator import _execute_completion_with_fallback
+from backend.rag.latex_compiler import (
+    build_full_latex_document,
+    generate_bibtex_content,
+)
 from backend.rag.literature_review import (
+    _ProgressTracker,
     _build_subheading_instructions,
     _execute_review_call,
     _reconcile_outline_sections,
+    _sanitize_review_citations,
 )
 from backend.rag.runtime import (
     build_fallback_chain,
@@ -174,3 +180,120 @@ def test_review_call_rejects_missing_key_without_cross_provider_leakage():
             model_name="openai/gpt-4o",
             custom_keys={"groq": "gsk_only_groq"},
         )
+
+
+def test_sanitize_review_citations_normalizes_chunk_tags_and_strips_out_of_range():
+    raw = (
+        "Reasoning systems improve accuracy [65] and Agentic RAG [19] aligns retrieval "
+        "with multi-hop synthesis [2504.15909v2.pdf::p33::6] alongside [sample.pdf, p. 4], "
+        "combined evidence [1, 2, 23, p. 7], prose [RAG] tags, links [survey](https://example.com), "
+        "missing [unknown.pdf], array[0] indexing, and core baselines [1, 23]."
+    )
+    cleaned = _sanitize_review_citations(raw, ["2504.15909v2.pdf", "sample.pdf", "sample2.pdf"])
+    assert "::p33::6" not in cleaned
+    assert "[1, p. 33]" in cleaned
+    assert "[2, p. 4]" in cleaned
+    assert "[1, 2, p. 7]" in cleaned
+    assert "[RAG]" in cleaned
+    assert "[survey](https://example.com)" in cleaned
+    assert "unknown.pdf" not in cleaned
+    assert "array[0]" in cleaned
+    assert "[1]" in cleaned
+    assert "[65]" not in cleaned
+    assert "[19]" not in cleaned
+    assert "[23]" not in cleaned
+
+
+def test_progress_tracker_emits_bounded_stage_updates():
+    events = []
+    tracker = _ProgressTracker(total=3, callback=lambda done, total, label: events.append((done, total, label)))
+    tracker.notify("0/3 Preparing outline")
+    tracker.advance("1/3 Introduction")
+    tracker.advance("2/3 Methods")
+    tracker.advance("3/3 Synthesis complete", steps=5)
+    assert events == [
+        (0, 3, "0/3 Preparing outline"),
+        (1, 3, "1/3 Introduction"),
+        (2, 3, "2/3 Methods"),
+        (3, 3, "3/3 Synthesis complete"),
+    ]
+
+
+def test_latex_output_uses_real_metadata_and_has_no_scholarsmate_boilerplate():
+    meta = {
+        "2504.15909v2.pdf": {
+            "title": "Reasoning with Retrieval-Augmented Generation: A Survey",
+            "authors": "Jane Doe and John Smith",
+            "year": "2025",
+            "venue": "arXiv Preprint",
+            "doi": "10.48550/arXiv.2504.15909",
+        },
+        "sample.pdf": {
+            "title": "Dense Vector Indexing Tradeoffs",
+            "authors": "Alice Lee",
+            "year": "2024",
+            "venue": "SIGIR",
+        },
+    }
+    bib, entries = generate_bibtex_content(["2504.15909v2.pdf", "sample.pdf"], papers_metadata=meta)
+    assert "ScholarsMate" not in bib
+    assert "Reasoning with Retrieval-Augmented Generation" in bib
+    assert "Jane Doe and John Smith" in bib
+    assert entries[0]["venue"] == "arXiv Preprint"
+
+    monograph = {
+        "title": "Comparative Synthesis of RAG+Reasoning",
+        "abstract": "This review synthesizes retrieval and reasoning architectures across two works.",
+        "doc_names": ["2504.15909v2.pdf", "sample.pdf"],
+        "papers_metadata": meta,
+        "sections": [{
+            "title": "Introduction",
+            "content": "Grounded findings [1] and [2].\n\n| Paper | A | B | C | D |\n| --- | --- | --- | --- | --- |\n| [1] Survey | x | y | z | w |",
+        }],
+        "matrix_table": "| Work | Method |\n| --- | --- |\n| Survey [1] | GraphRAG |",
+    }
+    main_tex, section_files, bib_out = build_full_latex_document(monograph)
+    assert "ScholarsMate" not in main_tex
+    assert "Primary Indexed Corpus" not in main_tex
+    assert "This review synthesizes retrieval and reasoning architectures" in main_tex
+    assert "Jane Doe and John Smith" in main_tex
+    assert "Reasoning with Retrieval-Augmented Generation" in bib_out
+    assert r"\tabularnewline" in section_files["sec2_methodological_matrix.tex"]
+    assert "{[}1] Survey" in section_files["sec1_introduction.tex"]
+
+    # Also verify underscore year extraction & list-shaped papers_metadata safety
+    bib_list, entries_list = generate_bibtex_content(
+        ["He_2015_ResNet.pdf"],
+        papers_metadata=[{"doc_name": "He_2015_ResNet.pdf", "title": "Deep Residual Learning"}],
+    )
+    assert entries_list[0]["year"] == "2015"
+    assert "Deep Residual Learning" in bib_list
+
+    # Verify SessionLocal import and cross-tenant guard in _persist_review_artifact
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+    from backend.api import main as api_main
+    from backend.db.models import ChatSession, User
+    from backend.db.session import Base
+    import asyncio
+
+    assert api_main.SessionLocal is not None
+
+    async def _check_idor_guard():
+        engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
+        async_session = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        async with async_session() as db:
+            db.add_all([User(id="owner_u"), User(id="attacker_u")])
+            db.add(ChatSession(id="victim_sess", title="Private", user_id="owner_u"))
+            await db.commit()
+            await api_main._persist_review_artifact(
+                db, user_id="attacker_u", session_id="victim_sess",
+                result={"title": "Injected", "doc_names": ["a.pdf"]}, fallback_docs=["a.pdf"],
+            )
+            from backend.db import crud
+            msgs = await crud.get_session_messages(db, "victim_sess")
+            assert len(msgs) == 0
+        await engine.dispose()
+
+    asyncio.run(_check_idor_guard())

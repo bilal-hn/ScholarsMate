@@ -50,6 +50,14 @@ def sanitize_latex_text(text: str) -> str:
     )
     s = math_pattern.sub(save_math, s)
 
+    # Escape special LaTeX punctuation before adding unicode math wrappers
+    s = re.sub(r"(?<!\\)%", r"\%", s)
+    s = re.sub(r"(?<!\\)_", r"\_", s)
+    s = re.sub(r"(?<!\\)&", r"\&", s)
+    s = re.sub(r"(?<!\\)#", r"\#", s)
+    s = re.sub(r"(?<!\\)~", r"\\textasciitilde{}", s)
+    s = re.sub(r"(?<!\\)\^", r"\\textasciicircum{}", s)
+
     # Normalize mathematical/greek unicode symbols to LaTeX math mode (only outside protected math blocks!)
     s = s.replace("μ", r"$\mu$").replace("µ", r"$\mu$")
     s = s.replace("±", r"$\pm$").replace("≤", r"$\le$").replace("≥", r"$\ge$")
@@ -57,12 +65,6 @@ def sanitize_latex_text(text: str) -> str:
     s = s.replace("×", r"$\times$").replace("÷", r"$\div$")
     s = s.replace("°", r"$^\circ$").replace("•", r"$\bullet$")
     s = s.replace("α", r"$\alpha$").replace("β", r"$\beta$").replace("γ", r"$\gamma$").replace("δ", r"$\delta$")
-
-    # Escape special characters outside math
-    s = re.sub(r"(?<!\\)%", r"\%", s)
-    s = re.sub(r"(?<!\\)_", r"\_", s)
-    s = re.sub(r"(?<!\\)&", r"\&", s)
-    s = re.sub(r"(?<!\\)#", r"\#", s)
 
     # Restore math blocks
     for i, mb in enumerate(math_blocks):
@@ -254,13 +256,15 @@ def render_latex_booktabs(rows: List[List[str]]) -> str:
         # Allow break points on underscores and hyphens so long tokens/filenames wrap cleanly
         cell_tex = cell_tex.replace(r"\_", r"\_\allowbreak ")
         cell_tex = re.sub(r"(?<=[a-zA-Z0-9])-(?=[a-zA-Z0-9])", lambda m: "-\\allowbreak ", cell_tex)
+        if cell_tex.startswith("["):
+            cell_tex = "{[}" + cell_tex[1:]
         return cell_tex
 
-    header_tex = " & ".join([f"\\textbf{{{format_cell(c)}}}" for c in header]) + r" \\"
+    header_tex = " & ".join([f"\\textbf{{{format_cell(c)}}}" for c in header]) + r" \tabularnewline"
     body_tex_lines = []
     for r in body:
         padded = r + ["-"] * (col_count - len(r))
-        row_str = " & ".join([format_cell(c) for c in padded]) + r" \\"
+        row_str = " & ".join([format_cell(c) for c in padded]) + r" \tabularnewline"
         body_tex_lines.append(f"  {row_str}")
 
     if col_count >= 4:
@@ -289,49 +293,77 @@ def render_latex_booktabs(rows: List[List[str]]) -> str:
     return "\n".join(lines)
 
 
-def generate_bibtex_content(doc_names: List[str]) -> Tuple[str, List[Dict[str, str]]]:
+def generate_bibtex_content(
+    doc_names: List[str],
+    papers_metadata: Dict[str, Dict[str, Any]] | None = None,
+) -> Tuple[str, List[Dict[str, str]]]:
     """
-    Generates a formal BibTeX file and mapped bibliography entries.
-    Parses real academic titles, authors, and years from document names where available.
+    Generates formal BibTeX and bibliography entries using document metadata when available,
+    falling back gracefully to filename parsing without synthetic placeholder authors.
     """
+    meta_map = (
+        papers_metadata
+        if isinstance(papers_metadata, dict)
+        else (
+            {m["doc_name"]: m for m in papers_metadata if isinstance(m, dict) and m.get("doc_name")}
+            if isinstance(papers_metadata, list)
+            else {}
+        )
+    )
     entries = []
     bibtex_lines = []
 
     for idx, doc in enumerate(doc_names, 1):
-        clean_name = doc.replace(".pdf", "").replace(".docx", "").replace(".txt", "")
-        # Try to extract clean author and title
-        # Examples: "schiaffino-et-al-2020-molecular-mechanisms..." or "He_2015_Deep_Residual_Learning..."
-        year_match = re.search(r"\b(19\d\d|20\d\d)\b", clean_name)
-        year = year_match.group(1) if year_match else "2024"
+        meta = meta_map.get(doc) or {}
+        clean_name = os.path.splitext(doc)[0]
 
-        # Key: doc1, doc2 or author_year
+        raw_year = str(meta.get("year") or "").strip()
+        year_match = re.search(r"(?:^|[^0-9])(19\d\d|20\d\d)(?:$|[^0-9])", raw_year or clean_name)
+        year = year_match.group(1) if year_match else ""
+
         cite_key = f"doc_{idx}"
-        title = clean_name.replace("-", " ").replace("_", " ").title()
+        raw_title = (meta.get("title") or "").strip()
+        if raw_title:
+            title = sanitize_latex_text(raw_title)
+        else:
+            title = sanitize_latex_text(clean_name.replace("-", " ").replace("_", " "))
 
-        # Check for author names in filename
-        author = "ScholarsMate Indexed Author(s)"
-        if "et-al" in clean_name.lower() or "et_al" in clean_name.lower():
+        raw_author = (meta.get("authors") or "").strip()
+        if raw_author:
+            author = sanitize_latex_text(raw_author)
+        elif "et-al" in clean_name.lower() or "et_al" in clean_name.lower():
             author_prefix = re.split(r"[-_]et[-_]al", clean_name, flags=re.IGNORECASE)[0]
-            author = f"{author_prefix.replace('_', ' ').replace('-', ' ').title()} et al."
+            author = sanitize_latex_text(f"{author_prefix.replace('_', ' ').replace('-', ' ').title()} et al.")
         elif re.match(r"^[A-Za-z]+[-_]\d{4}", clean_name):
-            author_prefix = clean_name.split("_")[0].split("-")[0]
-            author = author_prefix.title()
+            author = sanitize_latex_text(clean_name.split("_")[0].split("-")[0].title())
+        else:
+            author = ""
 
-        bib_entry = f"""@article{{{cite_key},
-  author    = {{{author}}},
-  title     = {{{title}}},
-  year      = {{{year}}},
-  journal   = {{ScholarsMate Workspace Primary Corpus}},
-  note      = {{Indexed Primary Research Work [{idx}]}}
-}}"""
-        bibtex_lines.append(bib_entry)
+        venue = sanitize_latex_text((meta.get("venue") or "").strip())
+        doi = sanitize_latex_text((meta.get("doi") or "").strip())
+
+        bib_parts = [f"@article{{{cite_key},"]
+        if author:
+            bib_parts.append(f"  author    = {{{author}}},")
+        bib_parts.append(f"  title     = {{{title}}},")
+        if year:
+            bib_parts.append(f"  year      = {{{year}}},")
+        if venue:
+            bib_parts.append(f"  journal   = {{{venue}}},")
+        if doi:
+            bib_parts.append(f"  doi       = {{{doi}}},")
+        bib_parts.append("}")
+        bibtex_lines.append("\n".join(bib_parts))
+
         entries.append({
             "key": cite_key,
             "number": idx,
             "author": author,
             "title": title,
             "year": year,
-            "filename": doc
+            "venue": venue,
+            "doi": doi,
+            "filename": doc,
         })
 
     return "\n\n".join(bibtex_lines), entries
@@ -342,15 +374,13 @@ def build_full_latex_document(monograph: Dict[str, Any]) -> Tuple[str, Dict[str,
     Constructs the complete master LaTeX project:
     - Returns (main_tex_string, section_files_dict, bibtex_string)
     """
-    title = sanitize_latex_text(monograph.get("title", "Comprehensive Literature Review Monograph"))
-    abstract_text = sanitize_latex_text(
-        monograph.get("abstract") or
-        "This monograph presents an integrative, systematic synthesis of conceptual frameworks, architectural paradigms, empirical benchmarks, and unresolved limitations across primary research works indexed in the ScholarsMate workspace."
-    )
-    focus = sanitize_latex_text(monograph.get("research_focus", ""))
-    doc_names = monograph.get("doc_names", [])
+    title = sanitize_latex_text(monograph.get("title") or "Literature Review")
+    abstract_text = sanitize_latex_text((monograph.get("abstract") or "").strip())
+    focus = sanitize_latex_text(monograph.get("research_focus") or "")
+    doc_names = monograph.get("doc_names") or []
+    papers_metadata = monograph.get("papers_metadata") or {}
 
-    bibtex_content, bib_entries = generate_bibtex_content(doc_names)
+    bibtex_content, bib_entries = generate_bibtex_content(doc_names, papers_metadata=papers_metadata)
 
     # Document preamble matching publication standards (LaTeX article class)
     preamble = r"""\documentclass[11pt,a4paper]{article}
@@ -372,36 +402,38 @@ def build_full_latex_document(monograph: Dict[str, Any]) -> Tuple[str, Dict[str,
     linkcolor=black,
     citecolor=black,
     urlcolor=blue,
-    pdftitle={""" + title + r"""},
-    pdfauthor={ScholarsMate Automated Systematic Synthesis Engine}
+    pdftitle={""" + title + r"""}
 }
 
 % --- Centered Title Header ---
 \title{
-    \vspace{-1.5cm}
-    \normalfont\small\bfseries ScholarsMate Academic Monograph Series\\[0.8cm]
+    \vspace{-1.0cm}
     \LARGE \textbf{""" + title + r"""}
 }
 
-\author{
-    \textbf{ScholarsMate Automated Systematic Synthesis Engine}\\
-    \textit{Corpus Synthesis across """ + str(len(doc_names)) + r""" Primary Research Works}
-}
-
+\author{Literature Review Synthesis}
 \date{\today}
 
 \begin{document}
 
 \maketitle
+"""
 
-% --- Abstract ---
-\begin{abstract}
-\noindent
-""" + abstract_text + (r"""\\[0.3cm]
-\textbf{Keywords \& Focus Directive:} \textit{""" + focus + r"""}""" if focus else "") + (r"""\\[0.15cm]
-\textbf{Primary Indexed Corpus:} \textit{""" + sanitize_latex_text(", ".join(doc_names)) + r"""}""" if doc_names else "") + r"""
-\end{abstract}
+    if abstract_text or focus:
+        abs_body = abstract_text if abstract_text else ""
+        focus_line = (
+            (r"\par\vspace{0.3cm}" if abs_body else "") + r"\textbf{Keywords \& Focus:} \textit{" + focus + r"}"
+            if focus
+            else ""
+        )
+        preamble += (
+            "\n% --- Abstract ---\n\\begin{abstract}\n\\noindent\n"
+            + abs_body
+            + focus_line
+            + "\n\\end{abstract}\n"
+        )
 
+    preamble += r"""
 \clearpage
 
 % --- Table of Contents ---
@@ -432,9 +464,9 @@ def build_full_latex_document(monograph: Dict[str, Any]) -> Tuple[str, Dict[str,
         matrix_filename = f"sec{matrix_sec_num}_methodological_matrix.tex"
         matrix_latex = markdown_to_latex_fragment(monograph.get("matrix_table"), default_sec_num=matrix_sec_num)
         matrix_intro = (
-            "This section presents a systematic comparative matrix synthesizing "
-            "core methodological architectures, empirical cohorts, primary benchmark findings, "
-            "and critical limitations across all indexed works in the ScholarsMate workspace corpus.\n\n"
+            "This section presents a comparative matrix synthesizing "
+            "methodological architectures, empirical cohorts, primary benchmark findings, "
+            "and limitations across the reviewed works.\n\n"
         )
         matrix_file_text = f"\\section{{{matrix_title}}}\n\\label{{sec:matrix}}\n\n{matrix_intro}{matrix_latex}\n"
         section_files[matrix_filename] = matrix_file_text
@@ -450,12 +482,20 @@ def build_full_latex_document(monograph: Dict[str, Any]) -> Tuple[str, Dict[str,
         section_files[conc_filename] = conc_file_text
         body_includes.append(f"\\clearpage\n\\input{{sections/{conc_filename}}}")
 
-    # Bibliography block (\begin{thebibliography} or BibTeX)
+    # Bibliography block (\begin{thebibliography})
     bib_latex = [r"\clearpage", r"\begin{thebibliography}{99}"]
     for entry in bib_entries:
-        bib_latex.append(
-            f"\\bibitem{{{entry['key']}}} {entry['author']}. \\textit{{{entry['title']}}}. {entry['year']}. ScholarsMate Primary Indexed Corpus [{entry['number']}]."
-        )
+        parts = []
+        if entry.get("author"):
+            parts.append(f"{entry['author']}.")
+        parts.append(f"\\textit{{{entry['title']}}}.")
+        if entry.get("venue"):
+            parts.append(f"{entry['venue']}.")
+        if entry.get("year"):
+            parts.append(f"{entry['year']}.")
+        if entry.get("doi"):
+            parts.append(f"DOI: {entry['doi']}.")
+        bib_latex.append(f"\\bibitem{{{entry['key']}}} " + " ".join(parts))
     bib_latex.append(r"\end{thebibliography}")
 
     closing = "\n\n" + "\n\n".join(body_includes) + "\n\n" + "\n".join(bib_latex) + "\n\n\\end{document}\n"

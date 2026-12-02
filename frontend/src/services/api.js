@@ -572,25 +572,90 @@ export const generateLiteratureReviewAPI = async ({
   custom_keys = null,
   custom_headings = null,
   session_id = null,
+  onProgress = null,
+  signal = null,
 }) => {
   const { keys, activeModel } = getSavedBYOKConfig();
   const selectedModel = model_name || activeModel;
   const activeKeys = custom_keys && Object.keys(custom_keys).length > 0 ? custom_keys : keys;
+  const body = {
+    doc_names: doc_names && doc_names.length > 0 ? doc_names : [],
+    research_focus: research_focus ? research_focus.trim() : '',
+    depth: depth || 'detailed',
+    model_name: selectedModel || null,
+    custom_keys: activeKeys || {},
+    custom_headings: Array.isArray(custom_headings) ? custom_headings : null,
+    session_id: session_id || null,
+  };
+
+  const sleep = (ms) =>
+    new Promise((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(new DOMException('Aborted', 'AbortError'));
+        return;
+      }
+      const onAbort = () => {
+        clearTimeout(timer);
+        reject(new DOMException('Aborted', 'AbortError'));
+      };
+      const timer = setTimeout(() => {
+        signal?.removeEventListener('abort', onAbort);
+        resolve();
+      }, ms);
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
 
   try {
-    const response = await apiClient.post('/workspace/literature-review', {
-      doc_names: doc_names && doc_names.length > 0 ? doc_names : [],
-      research_focus: research_focus ? research_focus.trim() : '',
-      depth: depth || 'detailed',
-      model_name: selectedModel || null,
-      custom_keys: activeKeys || {},
-      custom_headings: Array.isArray(custom_headings) ? custom_headings : null,
-      session_id: session_id || null,
-    });
-    return response.data;
+    const startRes = await apiClient.post('/workspace/literature-review/start', body, { signal });
+    const jobId = startRes.data?.job_id;
+    if (!jobId) {
+      const fallbackRes = await apiClient.post('/workspace/literature-review', body, { signal });
+      return fallbackRes.data;
+    }
+
+    let transientErrors = 0;
+    // Poll real backend stage progress until synthesis finishes or is aborted
+    for (let attempt = 0; attempt < 900; attempt += 1) {
+      await sleep(750);
+      if (signal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
+      try {
+        const statusRes = await apiClient.get(`/workspace/literature-review/status/${jobId}`, { signal });
+        transientErrors = 0;
+        const job = statusRes.data;
+        if (onProgress && job) {
+          onProgress({
+            completed: job.completed || 0,
+            total: job.total || 1,
+            percent: job.percent || 5,
+            stage: job.stage || 'Drafting...',
+          });
+        }
+        if (job?.status === 'completed' && job.result) {
+          return job.result;
+        }
+        if (job?.status === 'failed') {
+          throw new Error(job.error || 'Literature review generation failed.');
+        }
+      } catch (pollErr) {
+        if (pollErr.name === 'AbortError' || pollErr.name === 'CanceledError' || signal?.aborted) {
+          throw pollErr;
+        }
+        const statusCode = pollErr.response?.status;
+        if (statusCode === 401 || statusCode === 403 || statusCode === 404 || transientErrors >= 2) {
+          throw pollErr;
+        }
+        transientErrors += 1;
+      }
+    }
+    throw new Error('Literature review timed out.');
   } catch (error) {
+    if (error.name === 'AbortError' || error.name === 'CanceledError') {
+      throw error;
+    }
     console.error('Literature review synthesis failed:', error.response?.data || error.message);
-    throw error;
+    throw new Error(error.response?.data?.detail || error.message || 'Literature review failed.', { cause: error });
   }
 };
 

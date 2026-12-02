@@ -78,12 +78,12 @@ export default function NewChatModal({
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-3 border-b border-zinc-800 bg-zinc-900/90 shrink-0">
           <div className="flex items-center gap-2.5">
-            <div className="w-7 h-7 rounded-lg bg-amber-500/10 border border-amber-500/25 flex items-center justify-center text-amber-400">
+            <div className="w-7 h-7 rounded-lg bg-zinc-800 border border-zinc-700 flex items-center justify-center text-zinc-300">
               <MessageSquarePlus className="h-4 w-4" />
             </div>
             <div>
               <h3 className="font-semibold text-sm text-zinc-100">
-                New Chat in <span className="text-amber-400">{workspace?.name || 'Workspace'}</span>
+                New Chat in <span className="text-zinc-100">{workspace?.name || 'Workspace'}</span>
               </h3>
               <p className="text-[11px] text-zinc-500">
                 Start clean or seed with decisions from prior chats
@@ -111,7 +111,7 @@ export default function NewChatModal({
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="e.g. Training Optimization & Baseline"
-              className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2 text-xs text-zinc-100 focus:outline-none focus:border-amber-500/80 focus:ring-1 focus:ring-amber-500/30 transition-colors font-medium"
+              className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2 text-xs text-zinc-100 focus:outline-none focus:border-zinc-600 transition-colors font-medium"
             />
           </div>
 
@@ -119,7 +119,7 @@ export default function NewChatModal({
           <div className="space-y-2 pt-2 border-t border-zinc-800/80">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1.5">
-                <Brain className="h-3.5 w-3.5 text-amber-400" />
+                <Brain className="h-3.5 w-3.5 text-zinc-400" />
                 <span className="text-xs font-semibold text-zinc-200">
                   Workspace Blueprint Takeaways
                 </span>
@@ -128,7 +128,7 @@ export default function NewChatModal({
                 <button
                   type="button"
                   onClick={handleSelectAll}
-                  className="text-[11px] text-amber-400 hover:text-amber-300 font-medium cursor-pointer transition-colors"
+                  className="text-[11px] text-zinc-400 hover:text-zinc-100 font-medium cursor-pointer transition-colors"
                 >
                   {selectedIds.size === contextPoints.length ? 'Deselect All' : 'Select All'}
                 </button>
@@ -137,7 +137,7 @@ export default function NewChatModal({
 
             {isLoading ? (
               <div className="flex items-center justify-center py-6 gap-2 text-xs text-zinc-500">
-                <Loader2 className="h-4 w-4 animate-spin text-amber-400" />
+                <Loader2 className="h-4 w-4 animate-spin text-zinc-400" />
                 <span>Checking workspace decisions...</span>
               </div>
             ) : contextPoints.length === 0 ? (
@@ -161,7 +161,7 @@ export default function NewChatModal({
                       onClick={() => toggleSelect(pt.id)}
                       className={`p-2.5 rounded-xl border text-xs cursor-pointer transition-all flex items-start gap-2.5 ${
                         isChecked
-                          ? 'bg-amber-500/10 border-amber-500/30 text-zinc-100 shadow-sm'
+                          ? 'bg-zinc-800/70 border-zinc-600 text-zinc-100 shadow-sm'
                           : 'bg-zinc-950/60 border-zinc-800 text-zinc-400 hover:border-zinc-700/80'
                       }`}
                     >
@@ -169,19 +169,11 @@ export default function NewChatModal({
                         type="checkbox"
                         checked={isChecked}
                         onChange={() => {}}
-                        className="mt-0.5 accent-amber-500 rounded cursor-pointer shrink-0"
+                        className="mt-0.5 accent-zinc-300 rounded cursor-pointer shrink-0"
                       />
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-1.5 mb-1">
-                          <span
-                            className={`text-[9.5px] font-semibold uppercase px-1.5 py-0.2 rounded font-mono ${
-                              category === 'decision'
-                                ? 'bg-blue-500/15 text-blue-400 border border-blue-500/30'
-                                : category === 'constraint'
-                                ? 'bg-purple-500/15 text-purple-400 border border-purple-500/30'
-                                : 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
-                            }`}
-                          >
+                          <span className="text-[9.5px] font-medium uppercase px-1.5 py-0.5 rounded font-mono bg-zinc-800 text-zinc-400 border border-zinc-700">
                             {category}
                           </span>
                           {pt.session_title && (
@@ -227,7 +219,7 @@ export default function NewChatModal({
             <button
               type="button"
               onClick={() => handleSubmit(true)}
-              className="flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-zinc-950 text-xs font-semibold shadow-md transition-all cursor-pointer"
+              className="flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold shadow-md transition-all cursor-pointer"
             >
               <MessageSquarePlus className="h-3.5 w-3.5" />
               <span>
