@@ -6,8 +6,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.db.models import DailyTokenUsage
 from backend.rag.runtime import provider_from_model, resolve_api_key
 
-# Default daily allowance: 100,000 tokens per user/guest (resets daily at UTC midnight)
+# Default daily allowance: 100,000 tokens per user/guest (200,000 for Nova Lite 1)
 DAILY_TOKEN_LIMIT = int(os.getenv("DAILY_TOKEN_LIMIT", "100000"))
+NOVA_LITE_DAILY_TOKEN_LIMIT = int(os.getenv("NOVA_LITE_DAILY_TOKEN_LIMIT", "200000"))
+NOVA_LITE_MODEL_ID = "bedrock/us.amazon.nova-lite-v1:0"
+
+
+def get_token_limit_for_model(model_name: Optional[str] = None) -> int:
+    """Returns 200k daily limit for Nova Lite 1, and 100k for other server-funded models."""
+    if model_name and model_name.strip() == NOVA_LITE_MODEL_ID:
+        return NOVA_LITE_DAILY_TOKEN_LIMIT
+    return DAILY_TOKEN_LIMIT
 
 
 def is_byok_request(model_name: Optional[str], custom_keys: Optional[dict]) -> bool:
@@ -34,7 +43,8 @@ def is_byok_request(model_name: Optional[str], custom_keys: Optional[dict]) -> b
 async def check_token_quota(
     db: AsyncSession,
     user_identifier: str,
-    is_byok: bool = False
+    is_byok: bool = False,
+    model_name: Optional[str] = None,
 ) -> Tuple[bool, int, int]:
     """
     Checks if the user has remaining tokens for the current day.
@@ -45,6 +55,7 @@ async def check_token_quota(
         # BYOK bypasses all server quota checks
         return True, 0, 999999
 
+    limit = get_token_limit_for_model(model_name)
     today_str = datetime.utcnow().strftime("%Y-%m-%d")
     result = await db.execute(
         select(DailyTokenUsage).where(
@@ -54,8 +65,8 @@ async def check_token_quota(
     )
     record = result.scalar_one_or_none()
     used = record.tokens_used if record else 0
-    remaining = max(0, DAILY_TOKEN_LIMIT - used)
-    is_allowed = used < DAILY_TOKEN_LIMIT
+    remaining = max(0, limit - used)
+    is_allowed = used < limit
 
     return is_allowed, used, remaining
 

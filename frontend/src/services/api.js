@@ -99,12 +99,6 @@ export const DEFAULT_SERVER_MODELS = [
     provider: 'bedrock',
     description: '1M Context & High-Throughput Literature Reviews',
   },
-  {
-    id: 'bedrock/us.deepseek.r1-v1:0',
-    name: 'DeepSeek-R1',
-    provider: 'bedrock',
-    description: 'Deep scientific reasoning & peer-review critique',
-  },
 ];
 
 /**

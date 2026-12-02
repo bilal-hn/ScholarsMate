@@ -851,7 +851,7 @@ async def query_rag(
         # Check token quota for server-funded models (BYOK requests bypass limits)
         is_byok = is_byok_request(request.model_name, request.custom_keys)
         user_identifier = current_user.id if current_user and hasattr(current_user, "id") and current_user.id else "guest"
-        allowed, used, remaining = await check_token_quota(db, user_identifier, is_byok=is_byok)
+        allowed, used, remaining = await check_token_quota(db, user_identifier, is_byok=is_byok, model_name=request.model_name)
         if not allowed:
             raise HTTPException(
                 status_code=429,
