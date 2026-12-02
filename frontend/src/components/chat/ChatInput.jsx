@@ -1152,24 +1152,6 @@ export default function ChatInput({
                       <div className="text-[10.5px] text-zinc-500 truncate">Index research paper</div>
                     </div>
                   </button>
-
-                  {/* Option 2: Upload image (.png, .jpg, .jpeg, .jfif) */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsAttachMenuOpen(false);
-                      imageInputRef.current?.click();
-                    }}
-                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-zinc-300 hover:text-zinc-100 hover:bg-zinc-800/80 transition-colors cursor-pointer text-left group"
-                  >
-                    <div className="p-1 rounded-md bg-sky-500/10 text-sky-400 group-hover:bg-sky-500/20 shrink-0">
-                      <Image className="h-4 w-4" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="font-medium text-zinc-200">Upload image</div>
-                      <div className="text-[10.5px] text-zinc-500 truncate">.png, .jpg, .jpeg, .jfif with data/query</div>
-                    </div>
-                  </button>
                 </div>
               )}
             </div>

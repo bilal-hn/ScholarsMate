@@ -1628,7 +1628,7 @@ export default function LibraryView({
 
               {!compact && (
               <>
-              {/* Add by Identifier Icon (Magic Wand) */}
+              {/* Add by Identifier Icon */}
               <button
                 type="button"
                 onClick={() => {
@@ -1638,7 +1638,7 @@ export default function LibraryView({
                 className="p-1.5 text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 rounded transition-colors cursor-pointer flex items-center justify-center"
                 title="Add Item by Identifier (DOI, arXiv ID, ISBN, PMID)"
               >
-                <Wand2 className="h-3.5 w-3.5" />
+                <Plus className="h-3.5 w-3.5" />
               </button>
 
               {/* Import BibTeX / RIS Icon */}
