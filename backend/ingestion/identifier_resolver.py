@@ -336,4 +336,21 @@ async def enrich_document_from_file(pdf_path: str, existing_doc: Optional[Any] =
     if not resolved and arxiv_id:
         resolved = await fetch_arxiv_metadata(arxiv_id)
 
+    if not resolved or not resolved.get("abstract"):
+        from backend.ingestion.bibliographic_extractor import extract_bibliographic_metadata
+        pdf_meta = extract_bibliographic_metadata(pdf_path)
+        extracted_abstract = pdf_meta.get("abstract")
+        if resolved and extracted_abstract:
+            resolved["abstract"] = extracted_abstract
+        elif not resolved and (extracted_abstract or pdf_meta.get("title")):
+            resolved = {
+                "source": "pdf_text",
+                "title": pdf_meta.get("title"),
+                "authors": pdf_meta.get("authors"),
+                "year": pdf_meta.get("year"),
+                "doi": pdf_meta.get("doi"),
+                "arxiv_id": pdf_meta.get("arxiv_id"),
+                "abstract": extracted_abstract,
+            }
+
     return resolved

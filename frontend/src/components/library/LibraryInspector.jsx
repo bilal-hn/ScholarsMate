@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import {
   FileText,
   Quote,
@@ -40,6 +42,14 @@ import {
   assignWorkspaceDocumentsAPI,
   removeWorkspaceDocumentsAPI,
 } from '../../services/api';
+
+const stripSummaryCitations = (text) => {
+  if (!text) return '';
+  return text
+    .replace(/\s*\[[^\]\n]*(?:\bp\.?\s*\d+|\bpp\.?\s*\d+-\d+|\.pdf)[^\]\n]*\]/gi, '')
+    .replace(/^#\s+Adaptive Summary[^\n]*\n+/i, '')
+    .trim();
+};
 
 export default function LibraryInspector({
   document,
@@ -115,13 +125,28 @@ export default function LibraryInspector({
   const [isGeneratingSummary, setIsGeneratingSummary] = useState(false);
   const [summaryError, setSummaryError] = useState(null);
   const summaryAttemptedRef = useRef(new Set());
+  // Workspace Assignment State (FR-17.7) — must sit above early return to preserve hook order
+  const [isAddWorkspaceOpen, setIsAddWorkspaceOpen] = useState(false);
+  const addWorkspaceMenuRef = useRef(null);
 
-  const handleGenerateSummary = async () => {
+  useEffect(() => {
+    const handleOutsideClick = (e) => {
+      if (addWorkspaceMenuRef.current && !addWorkspaceMenuRef.current.contains(e.target)) {
+        setIsAddWorkspaceOpen(false);
+      }
+    };
+    if (isAddWorkspaceOpen) {
+      window.addEventListener('mousedown', handleOutsideClick);
+    }
+    return () => window.removeEventListener('mousedown', handleOutsideClick);
+  }, [isAddWorkspaceOpen]);
+
+  const handleGenerateSummary = async (force = false) => {
     if (!document?.id || isGeneratingSummary) return;
     setIsGeneratingSummary(true);
     setSummaryError(null);
     try {
-      const updated = await generateLibrarySummaryAPI(document.id);
+      const updated = await generateLibrarySummaryAPI(document.id, force);
       if (updated && onUpdateDocument) {
         onUpdateDocument(updated);
       }
@@ -319,22 +344,6 @@ export default function LibraryInspector({
       setIsDownloadingPdf(false);
     }
   };
-
-  // Workspace Assignment State (FR-17.7)
-  const [isAddWorkspaceOpen, setIsAddWorkspaceOpen] = useState(false);
-  const addWorkspaceMenuRef = useRef(null);
-
-  useEffect(() => {
-    const handleOutsideClick = (e) => {
-      if (addWorkspaceMenuRef.current && !addWorkspaceMenuRef.current.contains(e.target)) {
-        setIsAddWorkspaceOpen(false);
-      }
-    };
-    if (isAddWorkspaceOpen) {
-      window.addEventListener('mousedown', handleOutsideClick);
-    }
-    return () => window.removeEventListener('mousedown', handleOutsideClick);
-  }, [isAddWorkspaceOpen]);
 
   const handleAssignWorkspace = async (workspaceId) => {
     try {
@@ -1006,14 +1015,14 @@ export default function LibraryInspector({
             <span className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider block">
               Paper Abstract
             </span>
-            {document.summary_cache ? (
+            {document.abstract ? (
               <div className="bg-zinc-950/80 border border-zinc-800 rounded p-2.5 text-zinc-300 leading-relaxed whitespace-pre-line text-[11.5px]">
-                {document.summary_cache}
+                {document.abstract}
               </div>
             ) : (
               <div className="bg-zinc-950/40 border border-dashed border-zinc-800 rounded p-4 text-center text-zinc-500">
                 <FileText className="h-5 w-5 text-zinc-600 mx-auto mb-1 stroke-[1.5]" />
-                <p>No abstract indexed yet.</p>
+                <p>No abstract found in this document.</p>
                 <button
                   type="button"
                   onClick={handleAutoEnrich}
@@ -1134,20 +1143,49 @@ export default function LibraryInspector({
                 <FileText className="h-3.5 w-3.5 text-zinc-300" />
                 <span>Executive Summary</span>
               </div>
-              {!document.summary_cache && !isGeneratingSummary && (
+              {!isGeneratingSummary && (
                 <button
                   type="button"
-                  onClick={handleGenerateSummary}
-                  className="text-[11px] font-medium text-zinc-300 hover:text-white px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 transition-colors cursor-pointer"
+                  onClick={() => handleGenerateSummary(Boolean(document.summary_cache))}
+                  className="flex items-center gap-1 text-[11px] font-medium text-zinc-300 hover:text-white px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 transition-colors cursor-pointer"
+                  title={document.summary_cache ? 'Regenerate summary' : 'Generate summary'}
                 >
-                  Generate Summary
+                  <RefreshCw className="h-3 w-3" />
+                  <span>{document.summary_cache ? 'Refresh' : 'Generate Summary'}</span>
                 </button>
               )}
             </div>
 
             {document.summary_cache ? (
-              <div className="bg-zinc-950/80 border border-zinc-800 rounded p-2.5 leading-relaxed text-zinc-300 whitespace-pre-line text-[11.5px]">
-                {document.summary_cache}
+              <div className="bg-zinc-950/80 border border-zinc-800 rounded p-3 text-zinc-300 leading-relaxed text-[12px] space-y-2">
+                <ReactMarkdown
+                  remarkPlugins={[remarkGfm]}
+                  components={{
+                    h1: ({ children }) => (
+                      <h3 className="text-xs font-semibold text-zinc-100 pt-1">{children}</h3>
+                    ),
+                    h2: ({ children }) => (
+                      <h4 className="text-xs font-semibold text-zinc-100 pt-2 first:pt-0">{children}</h4>
+                    ),
+                    h3: ({ children }) => (
+                      <h5 className="text-[11.5px] font-semibold text-zinc-200 pt-1">{children}</h5>
+                    ),
+                    p: ({ children }) => (
+                      <p className="text-[11.5px] text-zinc-300 leading-relaxed">{children}</p>
+                    ),
+                    ul: ({ children }) => (
+                      <ul className="list-disc pl-4 space-y-1 text-[11.5px] text-zinc-300">{children}</ul>
+                    ),
+                    ol: ({ children }) => (
+                      <ol className="list-decimal pl-4 space-y-1 text-[11.5px] text-zinc-300">{children}</ol>
+                    ),
+                    strong: ({ children }) => (
+                      <strong className="font-semibold text-zinc-100">{children}</strong>
+                    ),
+                  }}
+                >
+                  {stripSummaryCitations(document.summary_cache)}
+                </ReactMarkdown>
               </div>
             ) : isGeneratingSummary ? (
               <div className="bg-zinc-950/40 border border-dashed border-zinc-800 rounded p-4 text-center text-zinc-400">

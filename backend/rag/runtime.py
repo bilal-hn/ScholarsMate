@@ -54,51 +54,11 @@ def estimate_tokens(text: str | None) -> int:
     return max(1, len(text) // 4)
 
 
-# Provider priority order: best capability / free-tier friendliness first.
-_PROVIDER_PRIORITY = [
-    ("bedrock",    ["bedrock", "aws"],      "bedrock/us.amazon.nova-lite-v1:0",          "AWS_SECRET_ACCESS_KEY"),
-    ("gemini",     ["gemini", "google"],    "gemini/gemini-2.5-flash",                  "GEMINI_API_KEY"),
-    ("openai",     ["openai"],              "openai/gpt-4o-mini",                        "OPENAI_API_KEY"),
-    ("anthropic",  ["anthropic"],           "anthropic/claude-3-5-haiku-20241022",       "ANTHROPIC_API_KEY"),
-    ("openrouter", ["openrouter"],          "openrouter/auto",                           "OPENROUTER_API_KEY"),
-    ("routeway",   ["routeway"],            "routeway/gemma-4-26b-a4b-it-chimerax:free", "ROUTEWAY_API_KEY"),
-    ("groq",       ["groq"],               "groq/llama-3.3-70b-versatile",              "GROQ_API_KEY"),
-    ("deepseek",   ["deepseek"],           "deepseek/deepseek-chat",                    "DEEPSEEK_API_KEY"),
-]
-
-# Background brain extraction priority: always prefer fast/cheap models.
-# Memory extraction only produces simple JSON — heavy models waste credits and
-# burn Groq's TPM quota immediately after the main RAG call.
-_BRAIN_EXTRACTION_PRIORITY = [
-    ("bedrock",    ["bedrock", "aws"],   "bedrock/us.amazon.nova-lite-v1:0",           "AWS_SECRET_ACCESS_KEY"),
-    ("groq",       ["groq"],             "groq/llama-3.1-8b-instant",                 "GROQ_API_KEY"),
-    ("gemini",     ["gemini", "google"], "gemini/gemini-2.5-flash",                   "GEMINI_API_KEY"),
-    ("openrouter", ["openrouter"],       "openrouter/auto",                            "OPENROUTER_API_KEY"),
-    ("openai",     ["openai"],           "openai/gpt-4o-mini",                         "OPENAI_API_KEY"),
-    ("anthropic",  ["anthropic"],        "anthropic/claude-3-5-haiku-20241022",        "ANTHROPIC_API_KEY"),
-    ("routeway",   ["routeway"],         "routeway/gemma-4-26b-a4b-it-chimerax:free",  "ROUTEWAY_API_KEY"),
-    ("deepseek",   ["deepseek"],         "deepseek/deepseek-chat",                     "DEEPSEEK_API_KEY"),
-]
-
-
 def pick_best_model_from_keys(custom_keys: dict | None = None) -> tuple[str, str | None]:
     """
-    Returns (model_id, api_key) for the best available provider given the
-    user's BYOK custom_keys. Falls back to Amazon Nova Lite 1 via Bedrock by default.
-
-    Usage:
-        model_id, api_key = pick_best_model_from_keys(custom_keys)
-        completion(model=model_id, api_key=api_key, ...)
+    Returns the default server model (Amazon Nova Lite 1 via Bedrock) unless a different
+    model is explicitly selected in chat. No cross-provider fallback guessing.
     """
-    keys = custom_keys or {}
-
-    # 1. Check BYOK custom_keys first
-    for name, aliases, default_model, _env_var in _PROVIDER_PRIORITY:
-        for alias in aliases:
-            if alias in keys and keys[alias]:
-                return default_model, (None if name == "bedrock" else keys[alias])
-
-    # 2. Default across all tasks: Amazon Nova Lite 1 via Bedrock (uses IAM / AWS SDK env)
     return "bedrock/us.amazon.nova-lite-v1:0", None
 
 
@@ -107,35 +67,15 @@ def pick_brain_extraction_model(
     requested_model: str | None = None,
 ) -> tuple[str, str | None]:
     """
-    Returns the cheapest/fastest (model_id, api_key) available for background
-    brain memory extraction tasks. Prioritizes the user's active provider if working,
-    otherwise fast free/cheap tiers (Groq 8B-instant, Gemini Flash, OpenRouter auto, etc.).
+    Returns (model_id, api_key) for background brain memory extraction.
+    Uses the active chat model if provided, otherwise Amazon Nova Lite 1 via Bedrock.
     """
     keys = {k.lower(): v for k, v in (custom_keys or {}).items() if v and str(v).strip()}
-
-    # 1. If requested_model's provider has a valid key (BYOK or server .env / IAM), prioritize that provider
     if requested_model:
         req_norm = normalize_litellm_model_id(requested_model)
         prov = provider_from_model(req_norm)
         req_key = resolve_api_key(prov, keys)
-        if req_key:
-            resolved_key = None if prov == "bedrock" else req_key
-            for p_name, aliases, default_model, _ in _BRAIN_EXTRACTION_PRIORITY:
-                if prov == p_name or prov in aliases:
-                    return default_model, resolved_key
-            return req_norm, resolved_key
-
-    # 2. Check BYOK custom_keys against brain-priority list
-    for name, aliases, default_model, _env_var in _BRAIN_EXTRACTION_PRIORITY:
-        for alias in aliases:
-            if alias in keys and keys[alias]:
-                return default_model, (None if name == "bedrock" else keys[alias])
-
-    # 3. Check any other active provider in custom_keys
-    for k, v in keys.items():
-        if v:
-            return f"{k}/auto", v
-
+        return req_norm, (None if prov == "bedrock" else req_key)
     return "bedrock/us.amazon.nova-lite-v1:0", None
 
 
@@ -204,11 +144,9 @@ def resolve_model_and_key(
     if norm_model:
         provider = provider_from_model(norm_model)
         key = resolve_api_key(provider, keys)
-        if key:
-            return norm_model, key
+        return norm_model, (None if provider == "bedrock" else key)
 
-    # Either no model requested, or requested model has no key -> pick best available from keys
-    return pick_best_model_from_keys(keys)
+    return "bedrock/us.amazon.nova-lite-v1:0", None
 
 
 def normalize_litellm_model_id(raw_id: str | None, provider: str | None = None) -> str:
@@ -259,37 +197,9 @@ def build_fallback_chain(
     available_models: list[str] | None = None,
     custom_keys: dict | None = None,
 ) -> list[str]:
-    """Prefer the active model, then other BYOK-discovered IDs the user already has keys for."""
-    keys = {k.lower(): v for k, v in (custom_keys or {}).items() if v and str(v).strip()}
+    """Returns only the selected primary model (no silent cross-model fallbacks)."""
     primary_norm = normalize_litellm_model_id(primary)
-    chain = [primary_norm] if primary_norm else []
-
-    seen = {primary_norm}
-    primary_provider = provider_from_model(primary_norm)
-
-    discovered = [normalize_litellm_model_id(m) for m in (available_models or []) if m]
-    same_provider = [m for m in discovered if provider_from_model(m) == primary_provider]
-    other = [m for m in discovered if provider_from_model(m) != primary_provider]
-
-    def _key_ok(model_id: str) -> bool:
-        prov = provider_from_model(model_id)
-        if prov == "bedrock":
-            return True
-        if prov in ("gemini", "google"):
-            return bool(keys.get("gemini") or keys.get("google") or os.getenv("GEMINI_API_KEY"))
-        return bool(keys.get(prov) or os.getenv(f"{prov.upper()}_API_KEY"))
-
-    for candidate in same_provider + other:
-        if candidate in seen:
-            continue
-        if not _key_ok(candidate):
-            continue
-        chain.append(candidate)
-        seen.add(candidate)
-        if len(chain) >= 6:
-            break
-
-    return chain or [primary_norm]
+    return [primary_norm] if primary_norm else ["bedrock/us.amazon.nova-lite-v1:0"]
 
 
 def sanitize_messages_for_llm(messages: list[dict] | None) -> list[dict]:

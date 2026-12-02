@@ -24,7 +24,13 @@ import rehypeKatex from 'rehype-katex';
 import 'katex/dist/katex.min.css';
 import ChessPieceLoader from '../common/ChessPieceLoader';
 import { formatCitations, preprocessTables } from '../../utils/exportMonographPdf';
-import { exportLiteratureReviewPdfAPI, exportLiteratureReviewZipAPI, fetchLiteratureReviewPdfBlobAPI } from '../../services/api';
+import {
+  exportLiteratureReviewPdfAPI,
+  exportLiteratureReviewZipAPI,
+  fetchLiteratureReviewPdfBlobAPI,
+  getSavedBYOKConfig,
+  DEFAULT_SERVER_MODELS,
+} from '../../services/api';
 
 const DEFAULT_HEADINGS = [
   'Introduction & Background',
@@ -46,7 +52,9 @@ export default function LiteratureReviewModal({
   onClose,
   documents = [],
   selectedDocs = [],
+  availableModels = [],
   currentModel,
+  onModelChange = null,
   customKeys,
   sessionId = null,
   onGenerateReview,
@@ -67,11 +75,21 @@ export default function LiteratureReviewModal({
     return (selectedDocs || []).map((d) => (typeof d === 'string' ? d : d?.doc_name || '')).filter(Boolean);
   }, [selectedDocs]);
 
+  const modelOptions = useMemo(() => {
+    if (availableModels && availableModels.length > 0) return availableModels;
+    const saved = getSavedBYOKConfig().discoveredModels;
+    return saved && saved.length > 0 ? saved : DEFAULT_SERVER_MODELS;
+  }, [availableModels]);
+
   const [activePapers, setActivePapers] = useState(() =>
     normalizedSelected.length > 0 ? normalizedSelected : normalizedDocList
   );
+  const [selectedModel, setSelectedModel] = useState(
+    () => currentModel || modelOptions[0]?.id || DEFAULT_SERVER_MODELS[0].id
+  );
   const [researchFocus, setResearchFocus] = useState('');
   const [sections, setSections] = useState(buildInitialSections);
+  const [openAddMenuIdx, setOpenAddMenuIdx] = useState(null);
   const [isGenerating, setIsGenerating] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [isExportingZip, setIsExportingZip] = useState(false);
@@ -81,6 +99,12 @@ export default function LiteratureReviewModal({
   const [pdfPreviewUrl, setPdfPreviewUrl] = useState(null);
   const [isCompilingPreview, setIsCompilingPreview] = useState(false);
   const [previewCompileError, setPreviewCompileError] = useState(null);
+
+  useEffect(() => {
+    if (currentModel) {
+      setSelectedModel(currentModel);
+    }
+  }, [currentModel]);
 
   useEffect(() => {
     if (initialMonograph !== undefined) {
@@ -131,6 +155,10 @@ export default function LiteratureReviewModal({
     if (!isOpen) return;
     const handleKeyDown = (e) => {
       if (e.key === 'Escape') {
+        if (openAddMenuIdx !== null) {
+          setOpenAddMenuIdx(null);
+          return;
+        }
         if (isFullscreen && onToggleFullscreen) {
           onToggleFullscreen();
         } else if (onClose) {
@@ -138,9 +166,18 @@ export default function LiteratureReviewModal({
         }
       }
     };
+    const handleMouseDown = (e) => {
+      if (openAddMenuIdx !== null && !e.target.closest?.('[data-heading-add-menu]')) {
+        setOpenAddMenuIdx(null);
+      }
+    };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, isFullscreen, onToggleFullscreen, onClose]);
+    window.addEventListener('mousedown', handleMouseDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('mousedown', handleMouseDown);
+    };
+  }, [isOpen, isFullscreen, onToggleFullscreen, onClose, openAddMenuIdx]);
 
   if (!isOpen) return null;
 
@@ -190,7 +227,7 @@ export default function LiteratureReviewModal({
     }
   };
 
-  const handleAddSubSection = (parentIndex) => {
+  const insertAfterParentBranch = (parentIndex, isSub) => {
     setSections((prev) => {
       let insertAt = parentIndex + 1;
       while (insertAt < prev.length && prev[insertAt].isSub) {
@@ -198,16 +235,31 @@ export default function LiteratureReviewModal({
       }
       const next = [...prev];
       next.splice(insertAt, 0, {
-        id: `sub-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        id: `${isSub ? 'sub' : 'main'}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         title: '',
-        isSub: true,
+        isSub,
       });
       return next;
     });
+    setOpenAddMenuIdx(null);
   };
 
   const handleRemoveSection = (index) => {
-    setSections((prev) => prev.filter((_, idx) => idx !== index));
+    setSections((prev) => {
+      const target = prev[index];
+      if (!target) return prev;
+      if (target.isSub) {
+        return prev.filter((_, idx) => idx !== index);
+      }
+      const mainCount = prev.filter((s) => !s.isSub).length;
+      if (mainCount <= 1) return prev;
+      let endIdx = index + 1;
+      while (endIdx < prev.length && prev[endIdx].isSub) {
+        endIdx += 1;
+      }
+      return [...prev.slice(0, index), ...prev.slice(endIdx)];
+    });
+    setOpenAddMenuIdx(null);
   };
 
   const handleUpdateSectionTitle = (index, value) => {
@@ -222,14 +274,27 @@ export default function LiteratureReviewModal({
     setCurrentStage('Organizing sections and source excerpts...');
 
     try {
-      const expandedHeadings = sections.map((s) => s.title.trim()).filter(Boolean);
+      const structuredSections = [];
+      for (const item of sections) {
+        const cleanTitle = item.title.trim();
+        if (!cleanTitle) continue;
+        if (!item.isSub) {
+          structuredSections.push({ title: cleanTitle, subheadings: [] });
+        } else if (structuredSections.length > 0) {
+          structuredSections[structuredSections.length - 1].subheadings.push(cleanTitle);
+        }
+      }
+
       const payload = {
         doc_names: activePapers,
         research_focus: researchFocus.trim(),
         depth: 'detailed',
-        model_name: currentModel,
+        model_name: selectedModel || currentModel,
         custom_keys: customKeys,
-        custom_headings: expandedHeadings.length > 0 ? expandedHeadings : DEFAULT_HEADINGS,
+        custom_headings:
+          structuredSections.length > 0
+            ? structuredSections
+            : DEFAULT_HEADINGS.map((t) => ({ title: t, subheadings: [] })),
         session_id: sessionId,
       };
 
@@ -700,7 +765,28 @@ export default function LiteratureReviewModal({
                 </div>
               </div>
 
-              {/* Section 2: Research Focus */}
+              {/* Section 2: Model Selection */}
+              <div className="space-y-2">
+                <label className="text-xs font-medium text-zinc-200 block">
+                  Model
+                </label>
+                <select
+                  value={selectedModel}
+                  onChange={(e) => {
+                    setSelectedModel(e.target.value);
+                    if (onModelChange) onModelChange(e.target.value);
+                  }}
+                  className="w-full bg-zinc-900 border border-zinc-800 focus:border-zinc-600 rounded-lg px-3 py-2 text-xs text-zinc-200 focus:outline-none transition-colors cursor-pointer"
+                >
+                  {modelOptions.map((m) => (
+                    <option key={m.id} value={m.id} className="bg-zinc-900 text-zinc-200">
+                      {m.name || m.id}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Section 3: Research Focus */}
               <div className="space-y-2">
                 <label className="text-xs font-medium text-zinc-200 block">
                   Focus <span className="text-zinc-500 font-normal">(optional)</span>
@@ -714,13 +800,16 @@ export default function LiteratureReviewModal({
                 />
               </div>
 
-              {/* Section 3: Headings */}
+              {/* Section 4: Headings */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-medium text-zinc-200">Sections</span>
                   <button
                     type="button"
-                    onClick={() => setSections(buildInitialSections())}
+                    onClick={() => {
+                      setSections(buildInitialSections());
+                      setOpenAddMenuIdx(null);
+                    }}
                     className="flex items-center gap-1 text-xs text-zinc-400 hover:text-zinc-200 transition-colors cursor-pointer"
                     title="Reset to default sections"
                   >
@@ -733,6 +822,7 @@ export default function LiteratureReviewModal({
                   {(() => {
                     let mainNum = 0;
                     let subNum = 0;
+                    const mainCount = sections.filter((s) => !s.isSub).length;
                     return sections.map((sec, idx) => {
                       if (!sec.isSub) {
                         mainNum += 1;
@@ -751,29 +841,50 @@ export default function LiteratureReviewModal({
                           </span>
                           <input
                             type="text"
-                            autoFocus={sec.isSub && !sec.title}
+                            autoFocus={!sec.title}
                             value={sec.title}
-                            placeholder={sec.isSub ? 'Sub-section title...' : 'Section title...'}
+                            placeholder={sec.isSub ? 'Opening sub-heading title...' : 'Main section title...'}
                             onChange={(e) => handleUpdateSectionTitle(idx, e.target.value)}
                             className="flex-1 text-xs bg-zinc-900 border border-zinc-800 focus:border-zinc-600 rounded-lg px-3 py-2 text-zinc-200 placeholder:text-zinc-600 focus:outline-none transition-colors"
                           />
-                          {!sec.isSub ? (
-                            <button
-                              type="button"
-                              onClick={() => handleAddSubSection(idx)}
-                              className="h-8 w-8 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-400 hover:text-zinc-100 flex items-center justify-center transition-colors cursor-pointer shrink-0"
-                              title={`Add sub-section under ${sec.title || `Section ${mainNum}`}`}
-                              aria-label={`Add sub-section under ${sec.title || `Section ${mainNum}`}`}
-                            >
-                              <Plus className="h-3.5 w-3.5" />
-                            </button>
-                          ) : (
+                          {!sec.isSub && (
+                            <div className="relative shrink-0" data-heading-add-menu>
+                              <button
+                                type="button"
+                                onClick={() => setOpenAddMenuIdx((cur) => (cur === idx ? null : idx))}
+                                className="h-8 w-8 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-400 hover:text-zinc-100 flex items-center justify-center transition-colors cursor-pointer"
+                                title="Add main heading or sub-heading"
+                                aria-label="Add heading option"
+                              >
+                                <Plus className="h-3.5 w-3.5" />
+                              </button>
+                              {openAddMenuIdx === idx && (
+                                <div className="absolute right-0 top-full mt-1 w-44 rounded-lg bg-zinc-900 border border-zinc-700 shadow-xl py-1 z-30">
+                                  <button
+                                    type="button"
+                                    onClick={() => insertAfterParentBranch(idx, false)}
+                                    className="w-full px-3 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800 transition-colors cursor-pointer"
+                                  >
+                                    Add main heading
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => insertAfterParentBranch(idx, true)}
+                                    className="w-full px-3 py-1.5 text-left text-xs text-zinc-200 hover:bg-zinc-800 transition-colors cursor-pointer"
+                                  >
+                                    Add sub-heading
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                          {(sec.isSub || mainCount > 1) && (
                             <button
                               type="button"
                               onClick={() => handleRemoveSection(idx)}
                               className="h-8 w-8 rounded-lg bg-zinc-900 hover:bg-rose-950/50 border border-zinc-800 hover:border-rose-900/60 text-zinc-400 hover:text-rose-400 flex items-center justify-center transition-colors cursor-pointer shrink-0"
-                              title="Remove sub-section"
-                              aria-label="Remove sub-section"
+                              title={sec.isSub ? 'Remove sub-heading' : 'Remove main heading'}
+                              aria-label={sec.isSub ? 'Remove sub-heading' : 'Remove main heading'}
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>

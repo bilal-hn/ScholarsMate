@@ -44,7 +44,7 @@ import CiteDrawer from './CiteDrawer';
 import InlineAskAIDrawer from './InlineAskAIDrawer';
 import FindReplaceBar from './FindReplaceBar';
 import { tableHtml, getCellContext, runTableOp, applyTableHtml, SHADE_COLORS } from './tableOps';
-import { PAGE_SIZES, exportDocx, exportPdf, markdownText, downloadMarkdown } from './docExport';
+import { PAGE_SIZES, exportDocx, exportPdf, exportLatexZip, markdownText, downloadMarkdown } from './docExport';
 import { countPages } from './docLayout';
 import { saveQueue, setPersist, isRetryable, nextSeq, sourceKeyOf } from './saveQueue';
 import ParkedNotice from './ParkedNotice';
@@ -1538,6 +1538,18 @@ const DocumentWriter = forwardRef(function DocumentWriter({
     }
   };
 
+  const handleExportLatexZip = async () => {
+    if (!editorRef.current) return;
+    setOpenMenu(null);
+    setExportNotice('');
+    try {
+      await exportLatexZip(exportArgs());
+    } catch (err) {
+      console.error('LaTeX ZIP export failed:', err);
+      setExportNotice('LaTeX export failed. Please try again.');
+    }
+  };
+
   const bibliography = bibliographyEntries(citations, citationStyle);
   const saveLabel = saveStatus === 'error' ? null : saveStatus === 'saved' ? 'Saved' : 'Saving…';
 
@@ -1614,6 +1626,13 @@ const DocumentWriter = forwardRef(function DocumentWriter({
                   <div>
                     <div className="font-semibold">Markdown (.md)</div>
                     <div className="text-[10px] text-zinc-400">Clean text synthesis</div>
+                  </div>
+                </button>
+                <button type="button" onMouseDown={keepSelection} onClick={handleExportLatexZip} className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs text-zinc-200 hover:bg-zinc-800 hover:text-emerald-400 transition-colors cursor-pointer text-left">
+                  <FileCode className="h-4 w-4 text-emerald-400 shrink-0" />
+                  <div>
+                    <div className="font-semibold">LaTeX Project (.zip)</div>
+                    <div className="text-[10px] text-zinc-400">main.tex + ref.bib</div>
                   </div>
                 </button>
               </div>

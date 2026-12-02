@@ -41,7 +41,7 @@ import {
 } from './services/api';
 import { getSavedTheme, saveTheme, toggleTheme } from './theme/constants';
 import AnimatedThemeCanvas from './components/theme/AnimatedThemeCanvas';
-import { AlertCircle, RefreshCw, ChevronLeft } from 'lucide-react';
+import { AlertCircle, RefreshCw } from 'lucide-react';
 
 function AppInner() {
   const [documents, setDocuments] = useState([]);
@@ -442,6 +442,20 @@ return () => window.removeEventListener('keydown', handleKeyDown);
       docMap.get(name) || { doc_name: name, chunk_count: 0 }
     );
   }, [documents, activeWorkspace, activeStandaloneChat, selectedDocs]);
+
+  // Combined chat list passed cleanly to standalone WriterHome regardless of active route
+  const allChatSessions = useMemo(() => {
+    const list = [];
+    for (const ws of workspaces || []) {
+      for (const chat of ws.chats || []) {
+        list.push({ id: chat.id, title: chat.title || 'Untitled Chat', workspaceName: ws.name });
+      }
+    }
+    for (const chat of standaloneChats || []) {
+      list.push({ id: chat.id, title: chat.title || 'Untitled Chat' });
+    }
+    return list;
+  }, [workspaces, standaloneChats]);
 
   // Sync selected docs with active workspace OR active standalone chat documents.
   const activeDocNamesKey = (activeWorkspace?.doc_names || activeStandaloneChat?.doc_names || []).join('\n');
@@ -924,19 +938,6 @@ return (
   // --------------------------------------------------------------------------
   // STANDALONE DOCUMENT WRITER (localhost/documentwriter)
   // --------------------------------------------------------------------------
-  const allChatSessions = useMemo(() => {
-    const list = [];
-    for (const ws of workspaces || []) {
-      for (const chat of ws.chats || []) {
-        list.push({ id: chat.id, title: chat.title || 'Untitled Chat', workspaceName: ws.name });
-      }
-    }
-    for (const chat of standaloneChats || []) {
-      list.push({ id: chat.id, title: chat.title || 'Untitled Chat' });
-    }
-    return list;
-  }, [workspaces, standaloneChats]);
-
   if (isWriterRoute) {
     return (
       <div
@@ -1019,7 +1020,10 @@ return (
             onClose={() => setIsLitReviewOpen(false)}
             documents={scopedDocuments}
             selectedDocs={selectedDocs}
+            availableModels={discoveredModels}
             currentModel={currentModel}
+            onModelChange={handleModelChange}
+            customKeys={getSavedBYOKConfig().keys}
             onGenerateReview={handleGenerateLiteratureReview}
           />
         </ErrorBoundary>
@@ -1082,7 +1086,10 @@ return (
             onClose={() => setIsLitReviewOpen(false)}
             documents={scopedDocuments}
             selectedDocs={selectedDocs}
+            availableModels={discoveredModels}
             currentModel={currentModel}
+            onModelChange={handleModelChange}
+            customKeys={getSavedBYOKConfig().keys}
             onGenerateReview={handleGenerateLiteratureReview}
           />
         </ErrorBoundary>
@@ -1109,7 +1116,9 @@ return (
             }}
             documents={scopedDocuments}
             selectedDocs={selectedDocs}
+            availableModels={discoveredModels}
             currentModel={currentModel}
+            onModelChange={handleModelChange}
             customKeys={getSavedBYOKConfig().keys}
             sessionId={activeSessionId}
             onGenerateReview={handleGenerateLiteratureReview}
@@ -1248,16 +1257,6 @@ return (
             </div>
           ) : isWriterOpen ? (
             <div className="w-1/2 h-full transition-all duration-300 relative min-w-0 flex flex-col">
-              {/* Floating Expand Arrow positioned cleanly over the chat window boundary */}
-              <button
-                type="button"
-                onClick={() => setIsWriterFullscreen(true)}
-                className="absolute top-1/2 -translate-y-1/2 -left-4 z-50 p-2 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700/90 rounded-full shadow-2xl text-zinc-300 hover:text-white transition-all cursor-pointer flex items-center justify-center hover:scale-110"
-                title="Expand to Fullscreen"
-              >
-                <ChevronLeft className="h-4 w-4" />
-              </button>
-
               <ErrorBoundary title="Could not display Document Writer">
                 <ChatWriterPanel
                   ref={writerPanelRef}
@@ -1285,7 +1284,9 @@ return (
                   onClose={handleCloseLitReviewPanel}
                   documents={scopedDocuments}
                   selectedDocs={selectedDocs}
+                  availableModels={discoveredModels}
                   currentModel={currentModel}
+                  onModelChange={handleModelChange}
                   customKeys={getSavedBYOKConfig().keys}
                   sessionId={activeSessionId}
                   onGenerateReview={handleGenerateLiteratureReview}

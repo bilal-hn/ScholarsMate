@@ -341,7 +341,6 @@ function ChatMessage({
   const [showThinking, setShowThinking] = useState(false);
   const [showSources, setShowSources] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [copiedMd, setCopiedMd] = useState(false);
   const [inserted, setInserted] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
@@ -458,16 +457,6 @@ function ChatMessage({
       reasonsRef.current?.querySelector('button')?.focus();
     }
   }, [feedback?.rating]);
-
-  const handleCopyMarkdown = async () => {
-    try {
-      await navigator.clipboard.writeText(message.text || '');
-      setCopiedMd(true);
-      setTimeout(() => setCopiedMd(false), 2000);
-    } catch {
-      // clipboard blocked: nothing useful to do
-    }
-  };
 
   const handleInsert = () => {
     if (!onInsertIntoDraft?.(message.text || '')) return;
@@ -1098,23 +1087,6 @@ function ChatMessage({
                     <span className="sr-only" role="status" aria-live="polite">{inserted ? 'Inserted into draft' : ''}</span>
                   </>
                 )}
-                <button
-                  type="button"
-                  onClick={handleCopyMarkdown}
-                  aria-label="Copy Markdown"
-                  className={ACTION_BTN}
-                  title="Copy raw Markdown (keeps $...$ LaTeX)"
-                >
-                  {copiedMd ? (
-                    <Check className="h-3 w-3 text-emerald-400" />
-                  ) : (
-                    <FileCode className="h-3 w-3" />
-                  )}
-                  <span className={`text-[11px] ${copiedMd ? 'text-emerald-400' : ''}`}>Markdown</span>
-                </button>
-                <span className="sr-only" role="status" aria-live="polite">
-                  {copiedMd ? 'Markdown copied to clipboard' : ''}
-                </span>
                 <button
                   type="button"
                   onClick={handleCopy}

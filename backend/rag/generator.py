@@ -22,7 +22,6 @@ from backend.rag.runtime import (
     heuristic_intent,
     normalize_litellm_model_id,
     provider_from_model,
-    build_fallback_chain,
     resolve_api_key,
     resolve_model_and_key,
     sanitize_messages_for_llm,
@@ -35,127 +34,52 @@ _resolve_api_key = resolve_api_key
 
 
 def _execute_completion_with_fallback(
-    model_name: str, 
-    messages: list, 
+    model_name: str,
+    messages: list,
     custom_keys: dict,
     temperature: float = 0.0,
     max_tokens: int = RAG_MAX_TOKENS,
 ):
     """
-    Attempts execution with primary model and falls back through compatible, active IDs.
+    Executes completion directly with the active model (Nova Lite 1 by default).
+    Never falls back silently to unconfigured models; raises a clear error if unavailable.
     """
-    model_name = normalize_litellm_model_id(model_name)
-    primary_provider = provider_from_model(model_name)
-
-    # Active provider fallback chains
-    provider_fallbacks = {
-        "bedrock": [
-            model_name,
-            "bedrock/us.amazon.nova-2-lite-v1:0",
-            "bedrock/us.amazon.nova-lite-v1:0",
-            "bedrock/us.deepseek.r1-v1:0",
-            "groq/llama-3.3-70b-versatile",
-            "gemini/gemini-2.5-flash",
-        ],
-        "gemini": [
-            model_name,
-            "gemini/gemini-2.5-flash",
-            "gemini/gemini-3.7-flash",
-            "groq/llama-3.3-70b-versatile",
-        ],
-        "groq": [
-            model_name,
-            "groq/llama-3.3-70b-versatile",
-            "groq/llama-3.1-8b-instant",
-            "groq/deepseek-r1-distill-llama-70b",
-            "gemini/gemini-2.5-flash",
-        ],
-        "openai": [
-            model_name,
-            "openai/gpt-4o-mini",
-            "openai/gpt-4o",
-            "gemini/gemini-2.5-flash",
-        ],
-        "openrouter": [
-            model_name,
-            "openrouter/free",
-        ],
-        "routeway": [
-            model_name,
-            "routeway/gemma-4-26b-a4b-it-chimerax:free",
-        ],
-        "anthropic": [
-            model_name,
-            "anthropic/claude-3-5-haiku-20241022",
-            "anthropic/claude-3-5-sonnet-20241022",
-        ],
-    }
-
-    candidates = provider_fallbacks.get(primary_provider, [model_name])
-    fallback_chain = build_fallback_chain(
-        primary=model_name,
-        available_models=candidates,
-        custom_keys=custom_keys,
-    )
+    normalized_target = normalize_litellm_model_id(model_name or "bedrock/us.amazon.nova-lite-v1:0")
+    current_provider = provider_from_model(normalized_target)
+    active_key = _resolve_api_key(current_provider, custom_keys)
+    if current_provider != "bedrock" and not active_key:
+        raise RuntimeError(
+            f"No API key is configured for '{normalized_target}'. "
+            "Add your key in Settings or switch to Amazon Nova Lite v1."
+        )
 
     current_messages = sanitize_messages_for_llm(messages) if messages else []
-    last_error = None
-    for model in fallback_chain:
-        normalized_target = normalize_litellm_model_id(model)
-        current_provider = provider_from_model(normalized_target)
-        active_key = _resolve_api_key(current_provider, custom_keys)
+    call_kwargs = {
+        "model": normalized_target,
+        "messages": current_messages,
+        "api_key": active_key if current_provider != "bedrock" else None,
+        "max_tokens": max_tokens,
+        "drop_params": True,
+    }
+    if current_provider == "bedrock":
+        call_kwargs["aws_region_name"] = os.getenv("AWS_REGION_NAME", "us-east-1")
+    elif current_provider == "routeway":
+        call_kwargs["api_base"] = "https://api.routeway.ai/v1"
+        sub_id = normalized_target.split("routeway/", 1)[1] if "routeway/" in normalized_target else normalized_target
+        call_kwargs["model"] = f"openai/{sub_id}"
 
-        call_kwargs = {
-            "model": normalized_target,
-            "messages": current_messages,
-            "api_key": active_key if current_provider != "bedrock" else None,
-            "max_tokens": max_tokens,
-            "drop_params": True,
-        }
-        if current_provider == "bedrock":
-            call_kwargs["aws_region_name"] = os.getenv("AWS_REGION_NAME", "us-east-1")
-        elif current_provider == "routeway":
-            call_kwargs["api_base"] = "https://api.routeway.ai/v1"
-            sub_id = normalized_target.split("routeway/", 1)[1] if "routeway/" in normalized_target else normalized_target
-            call_kwargs["model"] = f"openai/{sub_id}"
+    # Avoid setting sampling parameters on models that deprecate them (like Gemini 3+)
+    if "gemini-3" not in normalized_target and "o1" not in normalized_target and "o3" not in normalized_target:
+        call_kwargs["temperature"] = temperature
 
-        # Avoid setting sampling parameters on models that deprecate them (like Gemini 3+)
-        if "gemini-3" not in normalized_target and "o1" not in normalized_target and "o3" not in normalized_target:
-            call_kwargs["temperature"] = temperature
-
-        try:
-            return completion(**call_kwargs)
-        except Exception as e:
-            err_str = str(e)
-            print(f"[LLM Warning] Model '{normalized_target}' execution failed: {err_str}")
-            last_error = e
-
-            is_recoverable = any(
-                code in err_str for code in [
-                    "400", "404", "429", "503", 
-                    "RESOURCE_EXHAUSTED", "RateLimitError", 
-                    "ServiceUnavailableError", "NotFoundError", "quota", "no longer available",
-                    "tokens per minute", "TPM", "Request too large", "Too many tokens per day",
-                    "ThrottlingException", "BedrockException", "BadRequestError", "user message"
-                ]
-            )
-            if is_recoverable:
-                # If rate limited due to prompt token size, proactively trim prompt for fallback attempt
-                if ("tokens per minute" in err_str or "TPM" in err_str or "Request too large" in err_str) and current_messages:
-                    trimmed_messages = []
-                    for m in current_messages:
-                        content = m.get("content", "")
-                        if len(content) > 5000:
-                            content = content[:4500] + "\n... [Context truncated to comply with provider rate limits]\n### ACADEMIC SYNTHESIS:"
-                        trimmed_messages.append({**m, "content": content})
-                    current_messages = trimmed_messages
-
-                print(f"[LLM Fallback] Attempting next model in chain...")
-                continue
-            
-            raise e
-
-    raise RuntimeError(f"All model fallbacks failed. Last encountered error: {str(last_error)}")
+    try:
+        return completion(**call_kwargs)
+    except Exception as e:
+        print(f"[LLM Error] Model '{normalized_target}' execution failed: {e}")
+        raise RuntimeError(
+            f"The selected model ({normalized_target}) is currently unavailable. "
+            "Please try again in a moment or switch models in chat."
+        ) from e
 
 
 def execute_map_reduce_synthesis(

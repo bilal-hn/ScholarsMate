@@ -26,6 +26,65 @@ def clean_title_from_filename(filename: str) -> str:
     return " ".join(word.capitalize() for word in name_spaced.split())
 
 
+_ABSTRACT_START_RE = re.compile(
+    r"^\s*(?:abstract|a\s+b\s+s\s+t\s+r\s+a\s+c\s+t)\b\s*[:.\-—]?\s*(.*)$",
+    re.IGNORECASE,
+)
+_ABSTRACT_END_RE = re.compile(
+    r"^\s*(?:"
+    r"(?:keywords?|key\s+words|index\s+terms|ccs\s+concepts|acm\s+reference\s+format)\b"
+    r"|(?:1\s*\.?\s+|i\s*\.?\s+)?(?:introduction|background|overview|related\s+work)\b\s*$"
+    r"|(?:\d+\.|[IVX]+\.)\s+[A-Z]"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def extract_abstract_from_pdf_doc(doc: pymupdf.Document) -> Optional[str]:
+    """Extracts verbatim text beneath an explicit Abstract heading on early PDF pages, or None."""
+    if not doc or len(doc) == 0:
+        return None
+
+    lines: list[str] = []
+    for page_idx in range(min(2, len(doc))):
+        try:
+            lines.extend((doc[page_idx].get_text("text") or "").splitlines())
+        except Exception:
+            continue
+
+    capturing = False
+    collected: list[str] = []
+    for raw_line in lines:
+        line = clean_text(raw_line)
+        if not capturing:
+            match = _ABSTRACT_START_RE.match(line)
+            if match:
+                capturing = True
+                inline_rest = match.group(1).strip()
+                if inline_rest:
+                    collected.append(inline_rest)
+            continue
+
+        if not line:
+            if collected:
+                # Allow a single internal blank line if abstract wraps across columns/blocks
+                collected.append("")
+            continue
+        if _ABSTRACT_END_RE.match(line):
+            break
+        collected.append(line)
+        if sum(len(x) for x in collected) > 2600:
+            break
+
+    if not collected:
+        return None
+
+    joined = " ".join(part for part in collected if part).strip()
+    joined = re.sub(r"-\s+", "", joined)
+    joined = re.sub(r"\s+", " ", joined).strip()
+    return joined if len(joined) >= 40 else None
+
+
 def extract_year_from_text(text: str) -> Optional[str]:
     """Finds a plausible 4-digit publication year (1970 - 2030)."""
     matches = re.findall(r"\b(19[7-9]\d|20[0-3]\d)\b", text)
@@ -161,10 +220,11 @@ def extract_bibliographic_metadata(pdf_path: str) -> Dict[str, Any]:
         except Exception as e:
             print(f"[BibliographicExtractor] Page 1 inspection error: {e}")
 
-    # 5. Detect DOI and arXiv Identifiers
+    # 5. Detect DOI, arXiv Identifiers, and explicit Abstract section
     doi_fn, arxiv_fn = detect_identifiers_in_text(filename)
     doi = doi_fn
     arxiv_id = arxiv_fn
+    abstract = extract_abstract_from_pdf_doc(doc)
     if len(doc) > 0:
         try:
             pages_text = doc[0].get_text()
@@ -220,6 +280,7 @@ def extract_bibliographic_metadata(pdf_path: str) -> Dict[str, Any]:
         "year": year,
         "doi": doi,
         "arxiv_id": arxiv_id,
+        "abstract": abstract,
         "formatted_citation": formatted_citation,
         "tier": tier
     }

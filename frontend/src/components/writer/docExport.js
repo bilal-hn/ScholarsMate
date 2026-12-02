@@ -19,6 +19,7 @@ import {
   LineRuleType,
 } from 'docx';
 import { bibliographyEntries, partsToHtml, escapeHtml } from '../../utils/citationFormat';
+import { exportWriterLatexZipAPI } from '../../services/api';
 
 export const PAGE_SIZES = {
   letter: { label: 'Letter', w: 816, h: 1056, twipW: 12240, twipH: 15840, pdf: 'letter' },
@@ -413,4 +414,9 @@ export function exportPdf({ html, title, citations, style, pageSize, fontFamily 
         .save();
     });
   // No window.print() fallback: it would print the whole app page. The caller shows the failure.
+}
+
+export async function exportLatexZip({ html, title, citations, style }) {
+  const blob = await exportWriterLatexZipAPI({ title, html, citations, style });
+  download(blob, `${slug(title, 'document')}_latex.zip`);
 }

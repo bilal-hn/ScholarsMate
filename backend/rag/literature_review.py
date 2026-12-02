@@ -22,10 +22,10 @@ from backend.rag.runtime import (
     extract_reasoning_and_content,
     normalize_litellm_model_id,
     provider_from_model,
-    build_fallback_chain,
     pack_chunks,
     parse_json_object,
     pick_best_model_from_keys,
+    resolve_api_key,
     sanitize_messages_for_llm,
     RAG_MAX_TOKENS,
 )
@@ -33,28 +33,8 @@ from backend.rag.prompt_templates import MAIN_RAG_PROMPT
 
 BATCHED_PAPERS_THRESHOLD = 5
 
-
-def _resolve_key(provider: str, custom_keys: dict | None = None) -> str | None:
-    prov = provider.lower()
-    keys = custom_keys or {}
-    if keys:
-        if keys.get(prov):
-            return keys[prov]
-        for k, v in keys.items():
-            if v and v.strip():
-                return v.strip()
-
-    env_map = {
-        "groq": "GROQ_API_KEY",
-        "gemini": "GEMINI_API_KEY",
-        "google": "GEMINI_API_KEY",
-        "openai": "OPENAI_API_KEY",
-        "anthropic": "ANTHROPIC_API_KEY",
-        "deepseek": "DEEPSEEK_API_KEY",
-        "openrouter": "OPENROUTER_API_KEY",
-        "routeway": "ROUTEWAY_API_KEY",
-    }
-    return os.getenv(env_map.get(prov, f"{prov.upper()}_API_KEY"))
+# Reuse runtime's strict per-provider resolver so one provider's key never leaks to another.
+_resolve_key = resolve_api_key
 
 
 def _clean_markdown_section_output(text: str) -> str:
@@ -86,6 +66,11 @@ def _execute_review_call(
     normalized_model = normalize_litellm_model_id(model_name)
     provider = provider_from_model(normalized_model)
     active_key = _resolve_key(provider, custom_keys)
+    if provider != "bedrock" and not active_key:
+        raise RuntimeError(
+            f"No API key is configured for '{normalized_model}'. "
+            "Add your key in Settings or switch to Amazon Nova Lite v1."
+        )
 
     messages = []
     if system_prompt:
@@ -120,45 +105,11 @@ def _execute_review_call(
         return extract_reasoning_and_content(res).answer
     except Exception as e:
         duration = time.time() - t0
-        print(f"[Review Stage Warning] Call failed or timed out on '{normalized_model}' after {duration:.1f}s: {e}")
-        fallback_candidates = [
-            "bedrock/us.deepseek.r1-v1:0",
-            "bedrock/us.amazon.nova-2-lite-v1:0",
-            "bedrock/us.amazon.nova-lite-v1:0",
-            "groq/llama-3.3-70b-versatile",
-            "gemini/gemini-2.5-flash",
-            "openai/gpt-4o-mini",
-            "openai/gpt-4o",
-            "gemini/gemini-3.7-flash",
-            "gemini/gemini-3.6-flash",
-        ]
-        chain = build_fallback_chain(normalized_model, fallback_candidates, custom_keys)
-        for fb_model in chain[1:]:
-            fb_prov = provider_from_model(fb_model)
-            fb_key = _resolve_key(fb_prov, custom_keys)
-            is_fb_bedrock = fb_model.startswith("bedrock/")
-            try:
-                call_kwargs["model"] = fb_model
-                call_kwargs["api_key"] = fb_key if not is_fb_bedrock else None
-                if is_fb_bedrock:
-                    call_kwargs["aws_region_name"] = os.getenv("AWS_REGION_NAME", "us-east-1")
-                    call_kwargs.pop("api_base", None)
-                elif fb_prov == "routeway":
-                    call_kwargs["api_base"] = "https://api.routeway.ai/v1"
-                    sub_id = fb_model.split("routeway/", 1)[1] if "routeway/" in fb_model else fb_model
-                    call_kwargs["model"] = f"openai/{sub_id}"
-                    call_kwargs.pop("aws_region_name", None)
-                else:
-                    call_kwargs.pop("aws_region_name", None)
-                    call_kwargs.pop("api_base", None)
-                fb_t0 = time.time()
-                res = completion(**call_kwargs)
-                fb_duration = time.time() - fb_t0
-                print(f"[Review Fallback Success] Fallback to '{fb_model}' succeeded in {fb_duration:.1f}s.")
-                return extract_reasoning_and_content(res).answer
-            except Exception:
-                continue
-        raise e
+        print(f"[Review Stage Error] Call failed or timed out on '{normalized_model}' after {duration:.1f}s: {e}")
+        raise RuntimeError(
+            f"The selected model ({normalized_model}) is currently unavailable. "
+            "Please try again in a moment or select a different model."
+        ) from e
 
 
 # =============================================================================
@@ -174,24 +125,46 @@ _DEFAULT_SECTION_HEADINGS = [
 ]
 
 
-def _normalize_custom_headings(custom_headings: Optional[List[str]]) -> List[str]:
+def _normalize_custom_headings(custom_headings: Optional[List[Any]]) -> List[Dict[str, Any]]:
+    """Normalizes user section specs (plain titles or {title, subheadings} objects)."""
     if not custom_headings:
         return []
-    return [h.strip() for h in custom_headings if isinstance(h, str) and h.strip()]
+    specs: List[Dict[str, Any]] = []
+    for item in custom_headings:
+        if isinstance(item, str):
+            title = item.strip()
+            if title:
+                specs.append({"title": title, "subheadings": []})
+        elif isinstance(item, dict):
+            title = str(item.get("title") or "").strip()
+            subs = [
+                str(s).strip()
+                for s in (item.get("subheadings") or [])
+                if isinstance(s, str) and s.strip()
+            ]
+            if title:
+                specs.append({"title": title, "subheadings": subs})
+    return specs
 
 
-def _format_required_sections_block(custom_headings: Optional[List[str]]) -> tuple[int, str]:
-    headings = _normalize_custom_headings(custom_headings) or list(_DEFAULT_SECTION_HEADINGS)
-    numbered = "\n".join(f"{idx}. {title}" for idx, title in enumerate(headings, start=1))
-    return len(headings), numbered
+def _format_required_sections_block(custom_headings: Optional[List[Any]]) -> tuple[int, str]:
+    specs = _normalize_custom_headings(custom_headings)
+    if not specs:
+        specs = [{"title": t, "subheadings": []} for t in _DEFAULT_SECTION_HEADINGS]
+    lines: List[str] = []
+    for idx, spec in enumerate(specs, start=1):
+        lines.append(f"{idx}. {spec['title']}")
+        for sub_idx, sub in enumerate(spec.get("subheadings") or [], start=1):
+            lines.append(f"   {idx}.{sub_idx} {sub} (opening sub-heading; include additional sub-headings as needed)")
+    return len(specs), "\n".join(lines)
 
 
 def _reconcile_outline_sections(
     outline: Dict[str, Any] | None,
-    custom_headings: Optional[List[str]],
+    custom_headings: Optional[List[Any]],
     target_docs: List[str],
 ) -> Dict[str, Any]:
-    """Ensures every user-specified section heading becomes a drafted chapter in the monograph."""
+    """Ensures every user-specified chapter and its opening sub-headings are preserved."""
     requested = _normalize_custom_headings(custom_headings)
     base_outline = outline if isinstance(outline, dict) else {}
     monograph_title = base_outline.get("monograph_title") or (
@@ -208,26 +181,64 @@ def _reconcile_outline_sections(
     }
 
     reconciled: List[Dict[str, Any]] = []
-    for idx, heading in enumerate(requested, start=1):
+    for idx, spec in enumerate(requested, start=1):
+        heading = spec["title"]
+        subheadings = spec.get("subheadings") or []
         matched = by_title.get(heading.lower())
         if not matched and idx - 1 < len(raw_sections) and isinstance(raw_sections[idx - 1], dict):
             matched = raw_sections[idx - 1]
-        keywords = (matched.get("search_keywords") if matched else None) or [heading]
+        keywords = (matched.get("search_keywords") if matched else None) or [heading, *subheadings]
+        sub_clause = (
+            f" Begin with {', '.join(subheadings)} and expand into broader relevant sub-topics."
+            if subheadings
+            else ""
+        )
         directive = (
             (matched.get("focus_directive") if matched else None)
-            or f"Synthesize evidence, methods, and findings specifically addressing '{heading}'."
+            or f"Synthesize evidence, methods, and findings specifically addressing '{heading}'.{sub_clause}"
         )
         reconciled.append({
             "section_number": idx,
             "title": heading,
             "focus_directive": directive,
             "search_keywords": keywords,
+            "required_subheadings": subheadings,
         })
 
     return {
         "monograph_title": monograph_title,
         "sections": reconciled,
     }
+
+
+def _build_subheading_instructions(section_meta: Dict[str, Any]) -> str:
+    """Formats H3 sub-heading rules so user-specified opening sub-headings don't restrict LLM depth."""
+    sec_num = section_meta.get("section_number", 1)
+    required_subs = [
+        str(s).strip()
+        for s in (section_meta.get("required_subheadings") or [])
+        if str(s).strip()
+    ]
+    if not required_subs:
+        return (
+            f"Structure this section into at least 2 to 3 explicit, numbered sub-headings using Markdown H3:\n"
+            f"   - `### {sec_num}.1 <Thematic Conceptual Framework / Methodological Paradigm>`\n"
+            f"   - `### {sec_num}.2 <Empirical Evidence, Quantitative Benchmarks & Mechanistic Analysis>`\n"
+            f"   - `### {sec_num}.3 <Comparative Contradictions, Trade-offs & Unresolved Questions>`"
+        )
+
+    opening_lines = "\n".join(
+        f"   - `### {sec_num}.{sub_idx} {sub_title}`"
+        for sub_idx, sub_title in enumerate(required_subs, start=1)
+    )
+    next_idx = len(required_subs) + 1
+    return (
+        f"Begin this section with the following exact numbered Markdown H3 sub-heading(s) in order:\n"
+        f"{opening_lines}\n"
+        f"   After thoroughly covering those opening sub-heading(s), freely create additional numbered Markdown H3 "
+        f"sub-headings (starting at `### {sec_num}.{next_idx} <Your Chosen Sub-topic>`) as needed for a complete analysis. "
+        f"Do NOT restrict this section to only the listed sub-heading(s)."
+    )
 
 
 def _generate_editorial_outline(
@@ -357,6 +368,7 @@ def _draft_section(
 
     numbered_doc_map = "\n".join([f"[{i}] {doc}" for i, doc in enumerate(target_docs, 1)])
 
+    subheading_rules = _build_subheading_instructions(section_meta)
     draft_prompt = f"""
 {MAIN_RAG_PROMPT}
 
@@ -379,10 +391,7 @@ SECTION DIRECTIVE:
 
 STRICT ACADEMIC STYLING RULES:
 1. Write 800-1200 words of formal, publication-grade academic prose with exhaustive paragraphs.
-2. Structure this section into at least 2 to 3 explicit, numbered sub-headings using Markdown H3:
-   - `### {section_meta.get('section_number', 1)}.1 <Thematic Conceptual Framework / Methodological Paradigm>`
-   - `### {section_meta.get('section_number', 1)}.2 <Empirical Evidence, Quantitative Benchmarks & Mechanistic Analysis>`
-   - `### {section_meta.get('section_number', 1)}.3 <Comparative Contradictions, Trade-offs & Unresolved Questions>`
+2. {subheading_rules}
 3. Cite sources inline using LaTeX-style numbered bracket notation matching the reference map: e.g. `[1]`, `[2]`, `[1, p. 4]`, or `[1, 2]`. Do NOT write out raw filenames like `[paper.pdf]`.
 4. Use bold text for key terms, metrics, taxonomy names, and physiological/algorithmic mechanisms.
 5. If presenting comparative properties or performance numbers, format them inside a clean Markdown table.
@@ -928,6 +937,7 @@ def _draft_batched_section(
 
     numbered_doc_map = "\n".join([f"[{i}] {doc}" for i, doc in enumerate(target_docs, 1)])
 
+    subheading_rules = _build_subheading_instructions(section_meta)
     draft_prompt = f"""
 {MAIN_RAG_PROMPT}
 
@@ -954,10 +964,7 @@ SECTION DIRECTIVE:
 STRICT ACADEMIC STYLING RULES:
 1. Write 800-1200 words of formal, publication-grade academic prose with exhaustive paragraphs.
 2. Cross-reference and contrast multiple papers and thematic paradigms within every subsection.
-3. Structure this section into at least 2 to 3 explicit, numbered sub-headings using Markdown H3:
-   - `### {section_meta.get('section_number', 1)}.1 <Thematic Conceptual Framework / Methodological Paradigm>`
-   - `### {section_meta.get('section_number', 1)}.2 <Empirical Evidence, Quantitative Benchmarks & Mechanistic Analysis>`
-   - `### {section_meta.get('section_number', 1)}.3 <Comparative Contradictions, Trade-offs & Unresolved Questions>`
+3. {subheading_rules}
 4. Cite sources inline using LaTeX-style numbered bracket notation matching the reference map above: e.g. `[1]`, `[2]`, `[1, p. 4]`, or `[1, 2]`. Do NOT write out raw filenames like `[paper.pdf]`.
 5. Bold key terms, mechanisms, dataset names, benchmark numbers, and physiological/algorithmic paradigms.
 6. If presenting comparative properties, include a Markdown table.

@@ -659,6 +659,18 @@ export const exportLiteratureReviewZipAPI = async (monograph) => {
   }
 };
 
+/**
+ * Converts a Document Writer draft and its citations into a LaTeX ZIP archive containing main.tex and ref.bib.
+ */
+export const exportWriterLatexZipAPI = async ({ title, html, citations = [], style = 'ieee' }) => {
+  const response = await apiClient.post(
+    '/writer/export/latex-zip',
+    { title, html, citations, style },
+    { responseType: 'blob' }
+  );
+  return new Blob([response.data], { type: 'application/zip' });
+};
+
 // =============================================================================
 // CHAT SESSION & PERSISTENCE API METHODS
 // =============================================================================
@@ -1206,9 +1218,10 @@ export const lookupAcademicIdentifierAPI = async (identifier) => {
   }
 };
 
-export const generateLibrarySummaryAPI = async (docId) => {
+export const generateLibrarySummaryAPI = async (docId, force = false) => {
   try {
-    const response = await apiClient.post(`/library/${docId}/summary`);
+    const query = force ? '?force=true' : '';
+    const response = await apiClient.post(`/library/${docId}/summary${query}`);
     return response.data;
   } catch (error) {
     console.error(`Failed to generate summary for document ${docId}:`, error.response?.data || error.message);

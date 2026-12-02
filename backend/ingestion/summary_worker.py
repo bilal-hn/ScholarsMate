@@ -1,14 +1,33 @@
 # backend/ingestion/summary_worker.py
 
 import os
+import re
 import asyncio
 from typing import List, Dict, Any, Optional
 from backend.embeddings.vector_store import get_all_chunks_for_doc, search_similar_chunks
 from backend.db.document_service import save_cached_document_summary
 from backend.rag.runtime import extract_reasoning_and_content, pick_best_model_from_keys, provider_from_model
 from backend.rag.retriever import build_context_block
-from backend.rag.prompt_templates import MAIN_RAG_PROMPT
 from litellm import completion
+
+
+_INLINE_CITATION_RE = re.compile(
+    r"\s*\[[^\]\n]*(?:\bp\.?\s*\d+|\bpp\.?\s*\d+-\d+|\.pdf)[^\]\n]*\]",
+    re.IGNORECASE,
+)
+
+
+def _clean_summary_output(text: str) -> str:
+    """Strips any stray inline page/document citations from generated executive summaries."""
+    if not text:
+        return ""
+    cleaned = _INLINE_CITATION_RE.sub("", text)
+    # Remove any accidental top-level "# Adaptive Summary..." banner line
+    lines = cleaned.splitlines()
+    if lines and lines[0].strip().lower().startswith("# adaptive summary"):
+        lines = lines[1:]
+    cleaned = "\n".join(lines).strip()
+    return re.sub(r"\n{3,}", "\n\n", cleaned)
 
 
 def _extract_landmark_chunks(doc_name: str) -> List[Dict[str, Any]]:
@@ -51,12 +70,7 @@ def _extract_landmark_chunks(doc_name: str) -> List[Dict[str, Any]]:
 
 
 def generate_and_cache_summary_sync(doc_name: str, custom_keys: Optional[dict] = None):
-    """
-    Synchronous background generation of structured document summary.
-    Uses pick_best_model_from_keys() to select the best available provider
-    from the user's BYOK keys, falling back to .env keys, then Gemini default.
-    Works for any provider: Gemini, OpenAI, Anthropic, Groq, OpenRouter, DeepSeek.
-    """
+    """Generates and caches a clean executive summary using Nova Lite 1 by default."""
     model_name, api_key = pick_best_model_from_keys(custom_keys)
     print(f"[Summary Worker] Generating background summary for '{doc_name}' using {model_name}...")
 
@@ -68,30 +82,20 @@ def generate_and_cache_summary_sync(doc_name: str, custom_keys: Optional[dict] =
     context_block = build_context_block(sampled_chunks)
 
     prompt = f"""
-{MAIN_RAG_PROMPT}
+You are creating a clear, concise executive summary for the document: "{doc_name}".
 
-You are creating a comprehensive, clear, and well-structured summary for the document: "{doc_name}".
-
-RETRIEVED SOURCE EXCERPTS:
+SOURCE EXCERPTS:
 {context_block}
 
-INSTRUCTIONS FOR ADAPTIVE SUMMARY:
-1. **Document-Type Awareness:**
-   - Detect the nature of this document (e.g., Empirical Research Paper, Textbook/Monograph, Technical Report, Literature/Narrative, or General Document).
-   - Tailor your summary structure naturally to match what the document actually is.
-   - NEVER force non-empirical documents into machine learning / CS paper schemas.
-   - NEVER fabricate mathematical formulas, LaTeX equations, or artificial benchmark tables if they are not explicitly present in the source text.
+INSTRUCTIONS:
+1. Document-Type Awareness:
+   - Adapt naturally to what the document actually is (research paper, textbook, technical report, etc.).
+   - Never fabricate mathematical formulas or benchmark tables not present in the source excerpts.
 
-2. **Clean & Natural Structure:**
-   Use clean, intuitive Markdown headings such as:
-   - **Overview & Core Focus:** What this work is, its primary motivation or premise, and scope.
-   - **Key Concepts & Structural Framework:** The main ideas, methodologies, architecture, or narrative systems discussed.
-   - **Major Findings & Practical Takeaways:** The core insights, empirical results, or practical implications.
-   - **Limitations & Considerations:** Any open challenges, constraints, or nuances noted in the text.
-
-3. **Grounding & Citations:**
-   - Support factual statements, quotes, and specific concepts with inline page citations: `[{doc_name}, p.X]`.
-   - For empirical research papers that include real formulas or benchmark data in the text, present them cleanly with math notation or tables. For non-mathematical texts, explain the concepts purely in articulate, natural prose.
+2. Clean Format (No Citations):
+   - Organize cleanly using concise Markdown `##` headings such as `## Overview`, `## Key Concepts`, `## Key Findings`, and `## Limitations`.
+   - Use crisp bullet points and short paragraphs.
+   - Do NOT include inline citations, bracket references, page numbers, or filenames (for example, do NOT write `[{doc_name}, p.1]` or `[1]`).
 """.strip()
 
     try:
@@ -109,11 +113,11 @@ INSTRUCTIONS FOR ADAPTIVE SUMMARY:
             call_kwargs["reasoning_effort"] = "none"
 
         res = completion(**call_kwargs)
-        summary_content = extract_reasoning_and_content(res).answer
-        if summary_content and summary_content.strip():
+        summary_content = _clean_summary_output(extract_reasoning_and_content(res).answer)
+        if summary_content:
             save_cached_document_summary(doc_name, summary_content)
+            print(f"[Summary Worker] Successfully cached summary for '{doc_name}' via {model_name}.")
         return summary_content
-        print(f"[Summary Worker] Successfully cached summary for '{doc_name}' via {model_name}.")
     except Exception as e:
         print(f"[Summary Worker Error] Failed to generate summary for '{doc_name}' via {model_name}: {e}")
 

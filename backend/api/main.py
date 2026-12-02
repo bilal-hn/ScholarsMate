@@ -170,7 +170,7 @@ class ReviewRequest(BaseModel):
     depth: Optional[str] = "detailed"
     model_name: Optional[str] = None
     custom_keys: Optional[Dict[str, Any]] = None
-    custom_headings: Optional[List[str]] = None
+    custom_headings: Optional[List[Any]] = None
     session_id: Optional[str] = None
 
 
@@ -1142,7 +1142,10 @@ async def query_rag(
     except Exception as e:
         import traceback
         traceback.print_exc()
-        raise HTTPException(status_code=500, detail=f"Query generation failed: {str(e)}")
+        err_msg = str(e)
+        if "currently unavailable" in err_msg or "No API key" in err_msg:
+            raise HTTPException(status_code=503, detail=err_msg)
+        raise HTTPException(status_code=500, detail=f"Query generation failed: {err_msg}")
 
 
 @app.patch("/api/messages/{message_id}/feedback")
@@ -1225,7 +1228,7 @@ async def upload_pdf(
         final_doi = resolved.get("doi") if resolved else detected_doi
         final_arxiv_id = resolved.get("arxiv_id") if resolved else detected_arxiv
         final_url = resolved.get("url") if resolved else None
-        final_abstract = resolved.get("abstract") if resolved else None
+        final_abstract = (resolved.get("abstract") if resolved and resolved.get("abstract") else None) or bib_meta.get("abstract")
         final_item_type = resolved.get("item_type") if resolved else "journal_article"
         final_tags = resolved.get("tags") if resolved and resolved.get("tags") else []
 
@@ -2102,7 +2105,10 @@ async def create_literature_review(
     except Exception as e:
         import traceback
         traceback.print_exc()
-        raise HTTPException(status_code=500, detail=f"Literature review generation failed: {str(e)}")
+        err_msg = str(e)
+        if "currently unavailable" in err_msg or "No API key" in err_msg:
+            raise HTTPException(status_code=503, detail=err_msg)
+        raise HTTPException(status_code=500, detail=f"Literature review generation failed: {err_msg}")
 
 
 @app.post("/api/workspace/literature-review/pdf")
@@ -2363,6 +2369,40 @@ async def delete_writer_doc_endpoint(
     if not await crud.delete_writer_doc(db, doc_id=doc_id, user_id=current_user.id):
         raise HTTPException(status_code=404, detail="Document not found.")
     return {"status": "success", "doc_id": doc_id}
+
+
+class WriterLatexExportRequest(BaseModel):
+    title: Optional[str] = "Untitled Document"
+    html: str = ""
+    citations: List[Dict[str, Any]] = []
+    style: Optional[str] = "ieee"
+
+
+@app.post("/api/writer/export/latex-zip")
+async def export_writer_latex_zip_endpoint(
+    req: WriterLatexExportRequest,
+    current_user: User = Depends(get_current_user),
+):
+    """Exports a Document Writer draft as a LaTeX project (.zip) containing main.tex and ref.bib."""
+    import asyncio
+    from backend.rag.writer_latex import create_writer_latex_zip_bytes
+
+    try:
+        zip_bytes = await asyncio.to_thread(
+            create_writer_latex_zip_bytes,
+            req.title or "Untitled Document",
+            req.html or "",
+            req.citations or [],
+            req.style or "ieee",
+        )
+        safe_title = re.sub(r"[^a-zA-Z0-9_\-]", "_", req.title or "document")[:60]
+        return Response(
+            content=zip_bytes,
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{safe_title}_latex.zip"'},
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Writer LaTeX export failed: {str(e)}")
 
 
 async def _scoped_doc_names(db: AsyncSession, user_id: str, requested: Optional[List[str]]) -> List[str]:
@@ -2845,7 +2885,7 @@ def _build_library_item(doc: UserDocument, workspace_map: Dict[str, List[Dict[st
         doi=doc.doi,
         arxiv_id=doc.arxiv_id,
         url=doc.url,
-        abstract=doc.abstract or doc.summary_cache,
+        abstract=doc.abstract,
         tags=list(doc.tags or []),
         notes=doc.notes,
         file_size_bytes=actual_file_size,
@@ -3392,6 +3432,7 @@ async def download_oa_pdf_endpoint(
 @app.post("/api/library/{doc_id}/summary", response_model=LibraryItem)
 async def generate_library_item_summary_endpoint(
     doc_id: str,
+    force: bool = False,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
@@ -3402,7 +3443,7 @@ async def generate_library_item_summary_endpoint(
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found in library.")
 
-    if not (doc.summary_cache and doc.summary_cache.strip()):
+    if force or not (doc.summary_cache and doc.summary_cache.strip()):
         generated = await asyncio.to_thread(generate_and_cache_summary_sync, doc.doc_name, None)
         if not generated or not generated.strip():
             raise HTTPException(
