@@ -57,23 +57,23 @@ export const THEMES = [
 export const getSavedTheme = () => {
   try {
     const saved = localStorage.getItem("scholarsmate_theme");
-    if (saved === 'clarity' || saved === 'light' || saved === 'parchment' || saved === 'paper') {
-      return 'clarity';
+    if (saved === 'original' || saved === 'dark') {
+      return 'original';
     }
     if (saved === 'amber') {
       return 'amber';
     }
-    return 'original';
+    return 'clarity';
   } catch {
-    return 'original';
+    return 'clarity';
   }
 };
 
 export const saveTheme = (themeId) => {
   try {
-    let canonical = 'original';
-    if (themeId === 'clarity' || themeId === 'light' || themeId === 'parchment' || themeId === 'paper') {
-      canonical = 'clarity';
+    let canonical = 'clarity';
+    if (themeId === 'original' || themeId === 'dark') {
+      canonical = 'original';
     } else if (themeId === 'amber') {
       canonical = 'amber';
     }

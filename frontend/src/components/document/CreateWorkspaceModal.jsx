@@ -92,7 +92,7 @@ export default function CreateWorkspaceModal({ isOpen, onClose, onWorkspaceCreat
           <input
             type="text"
             required
-            placeholder="e.g. Sonar Recognition Survey"
+            placeholder="e.g. RAG Workspace"
             value={workspaceName}
             onChange={(e) => setWorkspaceName(e.target.value)}
             disabled={processing}

@@ -816,7 +816,7 @@ export default function ChatInput({
               >
                 <Loader2 className="h-3 w-3 animate-spin text-zinc-300 shrink-0" />
                 <span className="truncate max-w-[180px]">{name}</span>
-                <span className="text-[10px] text-zinc-400">indexing...</span>
+                <span className="text-[10px] text-zinc-400">indexing... (may take a while for large files)</span>
               </div>
             ))}
 
