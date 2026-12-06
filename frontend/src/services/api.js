@@ -27,14 +27,13 @@ const apiClient = axios.create({
   },
 });
 
-// Automatically inject Guest ID or Google Auth Token into every request
+// Always attach persistent Guest ID so expired-token fallback stays on the same guest identity.
 apiClient.interceptors.request.use((config) => {
   const googleToken = localStorage.getItem('scholarsmate_auth_token');
   if (googleToken) {
     config.headers['Authorization'] = `Bearer ${googleToken}`;
-  } else {
-    config.headers['X-Guest-ID'] = getGuestId();
   }
+  config.headers['X-Guest-ID'] = getGuestId();
   return config;
 });
 

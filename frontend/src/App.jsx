@@ -62,12 +62,12 @@ function AppInner() {
   // CLIENT-SIDE ROUTING & WINDOW NAVIGATION (localhost/chat, /library, /home)
   // --------------------------------------------------------------------------
   const getInitialRoute = () => {
-    if (typeof window === 'undefined') return 'chat';
+    if (typeof window === 'undefined') return 'home';
     const path = window.location.pathname.toLowerCase();
     if (path.startsWith('/library')) return 'library';
-    if (path.startsWith('/home')) return 'home';
+    if (path.startsWith('/chat')) return 'chat';
     if (path.startsWith('/documentwriter') || path.startsWith('/writer')) return 'documentwriter';
-    return 'chat';
+    return 'home';
   };
 
   const [currentRoute, setCurrentRoute] = useState(getInitialRoute);
@@ -92,7 +92,7 @@ return () => window.removeEventListener('popstate', handlePopState);
 
   useEffect(() => {
     if (window.location.pathname === '/' || window.location.pathname === '') {
-      window.history.replaceState(null, '', '/chat');
+      window.history.replaceState(null, '', '/home');
     }
   }, []);
 
@@ -880,31 +880,17 @@ return () => window.removeEventListener('keydown', handleKeyDown);
   // HOME DASHBOARD VIEW (localhost/home)
   // --------------------------------------------------------------------------
   if (isHomeOpen) {
-return (
-      <div 
+    return (
+      <div
         data-theme={currentTheme}
-        className="fixed inset-0 z-50 h-screen w-screen bg-zinc-950 text-zinc-100 overflow-hidden font-sans select-text flex flex-col"
+        className="min-h-screen w-full font-sans select-text flex flex-col"
       >
         <HomeView
           onNavigate={navigateTo}
-          workspaces={workspaces}
-          standaloneChats={standaloneChats}
           currentUser={currentUser}
           onOpenAuth={handleOpenAuth}
-          onOpenSettings={() => setIsSettingsOpen(true)}
-          onOpenThemeModal={() => setIsThemeModalOpen(true)}
           currentTheme={currentTheme}
-          onToggleTheme={handleToggleTheme}
-          onOpenSearchModal={() => setIsSearchModalOpen(true)}
-          onSelectWorkspaceChat={(wsId, chatId) => {
-            handleSelectWorkspaceChat(wsId, chatId);
-            navigateTo('chat');
-          }}
-          onSelectStandaloneChat={(chatId) => {
-            handleSelectStandaloneChat(chatId);
-            navigateTo('chat');
-          }}
-          totalLibraryItems={documents.length}
+          onThemeChange={handleThemeChange}
         />
 
         {/* Modals */}

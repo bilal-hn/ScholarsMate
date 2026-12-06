@@ -106,6 +106,7 @@ export default function ChatInterface({
   const [attachedDocs, setAttachedDocs] = useState([]);
   const [attachedImages, setAttachedImages] = useState([]);
   const prevSessionIdRef = useRef(sessionId);
+  const createdSessionIdRef = useRef(null);
   const [loading, setLoading] = useState(false);
   const [input, setInput] = useState('');
   const [notice, setNotice] = useState(null); // quiet one-line status ("Stopped", failed retry)
@@ -187,6 +188,14 @@ export default function ChatInterface({
 
   // Fetch session messages and active mode when session changes
   useEffect(() => {
+    // First message in a new chat already populated messages locally; skip re-fetching so the screen doesn't flash.
+    if (sessionId && createdSessionIdRef.current === sessionId) {
+      createdSessionIdRef.current = null;
+      prevSessionIdRef.current = sessionId;
+      setActiveSessionId(sessionId);
+      return;
+    }
+
     // A request still in flight belongs to the previous chat: abort it and ignore its response.
     abortRef.current?.abort();
     abortRef.current = null;
@@ -450,6 +459,7 @@ export default function ChatInterface({
       }
       if (result.session_id) {
         if (onSessionCreated && (result.session_id !== activeSessionId || (baseMessages.length === 0 && !isRegen))) {
+          createdSessionIdRef.current = result.session_id;
           onSessionCreated(result.session_id);
         } else if (onSessionUpdated) {
           onSessionUpdated(result.session_id);
