@@ -107,7 +107,7 @@ from backend.api.schemas import (
     MoveWorkspaceDocumentsRequest,
     MoveWorkspaceDocumentsResponse,
 )
-from backend.ingestion.pipeline import process_path
+from backend.ingestion.pipeline import process_path, ensure_pdf_indexed
 from backend.ingestion.bibliographic_extractor import extract_bibliographic_metadata
 from backend.ingestion.oa_pdf_downloader import auto_download_and_attach_oa_pdf
 from backend.ingestion.duplicate_detector import detect_duplicates, merge_duplicate_records
@@ -1098,10 +1098,10 @@ async def query_rag(
                 session_obj.title = final_title
                 await db.commit()
 
-        # 7. Brain Memory Consolidation: capture Turn 1 user context/intros immediately, then every 5 turns
+        # 7. Brain Memory Consolidation: scan every 5 turns — not on turn 1 or every query
         total_messages_after = len(db_messages) + 2
         turn_number = total_messages_after // 2  # integer division: 2 msgs = turn 1
-        is_brain_sync_turn = turn_number == 1 or (turn_number > 0 and turn_number % 5 == 0)
+        is_brain_sync_turn = turn_number > 0 and turn_number % 5 == 0
         # Recording continues even when query injection (brain_enabled) is muted,
         # unless the user completely paused recording in the Brain window.
         if is_brain_sync_turn and getattr(request, 'brain_recording_enabled', True) and not regen_bot_msg:
@@ -3598,6 +3598,50 @@ async def download_oa_pdf_endpoint(
         file_size_bytes=res.get("file_size_bytes"),
         item=item_repr,
     )
+
+
+class EnsureIndexedRequest(BaseModel):
+    doc_name: str
+
+
+@app.post("/api/library/ensure-indexed")
+async def ensure_library_doc_indexed_endpoint(
+    req: EnsureIndexedRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Ensures a library PDF is chunked and stored in ChromaDB before chatting with it.
+    If the reference has no PDF yet but has a DOI/arXiv ID, attempts OA PDF download first.
+    """
+    doc = await crud.get_library_document_by_name(db, req.doc_name, current_user.id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found in library.")
+
+    pdf_path = UPLOADS_DIR / doc.doc_name
+    if not (pdf_path.is_file() and doc.doc_name.lower().endswith(".pdf")):
+        if doc.doi or doc.arxiv_id or doc.url:
+            oa_res = await auto_download_and_attach_oa_pdf(
+                db=db,
+                doc_id=doc.id,
+                user_id=current_user.id,
+                uploads_dir=UPLOADS_DIR,
+            )
+            if oa_res.get("success") and oa_res.get("doc_name"):
+                return {
+                    "success": True,
+                    "doc_name": oa_res["doc_name"],
+                    "indexed": True,
+                }
+        return {"success": False, "doc_name": doc.doc_name, "indexed": False}
+
+    chunks_added = await asyncio.to_thread(ensure_pdf_indexed, pdf_path, doc.doc_name)
+    return {
+        "success": True,
+        "doc_name": doc.doc_name,
+        "indexed": True,
+        "chunks_added": chunks_added,
+    }
 
 
 

@@ -335,6 +335,12 @@ Retrieval:
 - full_text: only when a SINGLE named document must be read end-to-end.
 - metadata_only: strictly for listing or counting filenames (e.g. "how many files do I have?"), NEVER for content summaries.
 
+Generation:
+- single_pass: default for almost all questions, including evidence-based questions, follow-ups, and multi-paper Q&A.
+- map_reduce: ONLY when the user explicitly requests a full literature review or comprehensive synthesis across many (6+) papers.
+- structured_comparison: when comparing specific methods/models/papers side-by-side.
+- no_llm: only with metadata_only.
+
 Indexed Documents:
 {json.dumps(catalog)}
 

@@ -153,3 +153,35 @@ def process_path(
 
 # Alias for backwards compatibility
 process_pdf = process_path
+
+
+def ensure_pdf_indexed(pdf_path: str | Path, doc_name: str | None = None) -> int:
+    """
+    Ensures a PDF file is chunked and stored in ChromaDB under `doc_name` (or its filename).
+    Returns the number of newly indexed chunks (0 if already indexed or unreadable).
+    """
+    from backend.embeddings.vector_store import has_chunks_for_doc, store_chunks
+
+    path = Path(pdf_path)
+    if not path.is_file() or path.suffix.lower() != ".pdf":
+        return 0
+
+    target_name = doc_name or path.name
+    if has_chunks_for_doc(target_name):
+        return 0
+
+    chunks = process_path(str(path), check_dedup=False)
+    if not chunks:
+        return 0
+
+    if target_name != path.name:
+        page_counters: dict[tuple[str, int], int] = {}
+        for chunk in chunks:
+            p_num = chunk.metadata.get("page_number", 1)
+            chunk.metadata["source"] = target_name
+            key = (target_name, p_num)
+            page_counters[key] = page_counters.get(key, 0) + 1
+            chunk.metadata["chunk_id"] = f"{target_name}::p{p_num}::{page_counters[key]}"
+
+    store_chunks(chunks)
+    return len(chunks)

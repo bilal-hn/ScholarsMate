@@ -557,7 +557,7 @@ export default function HomeView({
                 onClick={() => onNavigate?.('chat')}
                 className="inline-flex items-center justify-center rounded-full sm-bg-accent px-5 py-2 text-sm font-medium transition-opacity hover:opacity-90 active:scale-95 cursor-pointer"
               >
-                Start researching
+                Try out now
               </button>
             </div>
           </div>

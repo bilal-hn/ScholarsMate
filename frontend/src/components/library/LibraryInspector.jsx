@@ -932,7 +932,7 @@ export default function LibraryInspector({
                 <button
                   type="button"
                   onClick={() => onDeleteItem(document.id)}
-                  className="w-full flex items-center justify-center gap-1.5 py-1 px-3 bg-red-950/25 hover:bg-red-900/40 text-red-400 hover:text-red-300 border border-red-900/40 rounded text-xs font-medium transition-colors cursor-pointer"
+                  className="w-full flex items-center justify-center gap-1.5 py-1 px-3 bg-red-500/10 hover:bg-red-500/20 text-red-500 hover:text-red-600 border border-red-500/30 rounded text-xs font-medium transition-colors cursor-pointer"
                   title="Remove this paper from library"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
@@ -1026,7 +1026,7 @@ export default function LibraryInspector({
                 <button
                   type="button"
                   onClick={handleAutoEnrich}
-                  className="mt-2 text-[10.5px] text-zinc-300 hover:text-white hover:underline cursor-pointer"
+                  className="mt-2 text-[10.5px] text-zinc-300 hover:text-zinc-100 hover:underline cursor-pointer"
                 >
                   Lookup via CrossRef / arXiv
                 </button>
@@ -1147,7 +1147,7 @@ export default function LibraryInspector({
                 <button
                   type="button"
                   onClick={() => handleGenerateSummary(Boolean(document.summary_cache))}
-                  className="flex items-center gap-1 text-[11px] font-medium text-zinc-300 hover:text-white px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 transition-colors cursor-pointer"
+                  className="flex items-center gap-1 text-[11px] font-medium text-zinc-300 hover:text-zinc-100 px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 transition-colors cursor-pointer"
                   title={document.summary_cache ? 'Regenerate summary' : 'Generate summary'}
                 >
                   <RefreshCw className="h-3 w-3" />

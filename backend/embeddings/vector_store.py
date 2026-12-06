@@ -37,6 +37,19 @@ def get_or_create_collection(collection_name: str = "scholarsmate_docs"):
     )
 
 
+def has_chunks_for_doc(doc_name: str, collection_name: str = "scholarsmate_docs") -> bool:
+    """Checks if at least one chunk with metadata source == doc_name exists in ChromaDB."""
+    if not doc_name:
+        return False
+    try:
+        collection = get_or_create_collection(collection_name)
+        existing = collection.get(where={"source": doc_name}, limit=1)
+        return len(existing.get("ids") or []) > 0
+    except Exception as e:
+        print(f"Error checking chunks for '{doc_name}': {e}")
+        return False
+
+
 def is_document_already_indexed(file_hash: str, collection_name: str = "scholarsmate_docs") -> bool:
     """FR-08: Checks if chunks matching this SHA-256 hash already exist in ChromaDB."""
     try:

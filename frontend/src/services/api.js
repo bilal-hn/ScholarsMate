@@ -1348,6 +1348,20 @@ export const downloadItemPdfAPI = async (docId) => {
 };
 
 /**
+ * Ensures a library document's PDF is chunked and stored in ChromaDB before chatting.
+ * @param {string} docName
+ */
+export const ensureLibraryDocIndexedAPI = async (docName) => {
+  try {
+    const response = await apiClient.post('/library/ensure-indexed', { doc_name: docName });
+    return response.data;
+  } catch (error) {
+    console.error(`Failed to ensure document ${docName} is indexed:`, error.response?.data || error.message);
+    throw error;
+  }
+};
+
+/**
  * Bulk imports bibliographic citations from a .bib or .ris file (FR-17.1).
  * @param {File} file - .bib or .ris file
  * @param {string|null} [workspaceId=null] - Optional workspace to bind imported documents

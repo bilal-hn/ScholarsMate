@@ -37,7 +37,8 @@ import {
   saveBYOKConfig,
   createWriterDocAPI,
   listWriterDocsAPI,
-  updateWriterDocAPI
+  updateWriterDocAPI,
+  ensureLibraryDocIndexedAPI
 } from './services/api';
 import { getSavedTheme, saveTheme, toggleTheme } from './theme/constants';
 import AnimatedThemeCanvas from './components/theme/AnimatedThemeCanvas';
@@ -988,9 +989,20 @@ return (
           onWorkspacesChanged={setWorkspaces}
           onNavigate={navigateTo}
           onClose={() => navigateTo('chat')}
-          onStartChatWithPaper={(docName) => {
-            navigateTo('chat');
+          onStartChatWithPaper={async (docName) => {
+            handleNewChat();
+            if (!docName) return;
+            setSelectedDocs([docName]);
             handleSelectCitation(docName, 1);
+            try {
+              const res = await ensureLibraryDocIndexedAPI(docName);
+              if (res?.doc_name && res.doc_name !== docName) {
+                setSelectedDocs([res.doc_name]);
+                handleSelectCitation(res.doc_name, 1);
+              }
+            } catch (err) {
+              console.warn('Failed to ensure paper is indexed:', err);
+            }
           }}
           onOpenPdfViewer={(docName, page) => {
             navigateTo('chat');

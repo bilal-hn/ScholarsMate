@@ -1476,7 +1476,7 @@ export default function LibraryView({
                           : 'text-zinc-400 hover:bg-zinc-850 hover:text-zinc-200'
                       }`}
                     >
-                      <Tag className={`h-2.5 w-2.5 shrink-0 ${isSelected ? 'text-white' : 'text-zinc-500'}`} />
+                      <Tag className={`h-2.5 w-2.5 shrink-0 ${isSelected ? 'text-zinc-100' : 'text-zinc-500'}`} />
                       <span className="truncate">{tag}</span>
                     </button>
                   );
@@ -2181,11 +2181,11 @@ export default function LibraryView({
                                 aria-label={`Select ${item.title || item.doc_name}`}
                                 aria-pressed={isSelected}
                                 className={`cursor-pointer align-middle ${
-                                  isInspecting ? 'text-white' : 'text-zinc-500 hover:text-zinc-300'
+                                  isInspecting ? 'text-zinc-100' : 'text-zinc-500 hover:text-zinc-300'
                                 }`}
                               >
                                 {isSelected ? (
-                                  <CheckSquare className={`h-3.5 w-3.5 ${isInspecting ? 'text-white' : 'text-zinc-300'}`} />
+                                  <CheckSquare className={`h-3.5 w-3.5 ${isInspecting ? 'text-zinc-100' : 'text-zinc-300'}`} />
                                 ) : (
                                   <Square className="h-3.5 w-3.5" />
                                 )}
@@ -2198,7 +2198,7 @@ export default function LibraryView({
                           <td className="w-5 min-w-[20px] px-0 text-center" onClick={(e) => toggleRowExpansion(item.id, e)}>
                             <button
                               type="button"
-                              className={`p-0.5 hover:text-white cursor-pointer ${
+                              className={`p-0.5 hover:text-zinc-100 cursor-pointer ${
                                 isInspecting ? 'text-zinc-300' : 'text-zinc-500'
                               }`}
                             >
@@ -2221,7 +2221,7 @@ export default function LibraryView({
                             <div className="flex items-center gap-1.5 truncate">
                               <span
                                 className={`truncate font-medium text-[12.5px] ${
-                                  isInspecting ? 'text-white' : 'text-zinc-100 group-hover:text-zinc-200'
+                                  isInspecting ? 'text-zinc-100' : 'text-zinc-100 group-hover:text-zinc-200'
                                 }`}
                                 title={item.title || item.doc_name}
                               >
@@ -2282,7 +2282,7 @@ export default function LibraryView({
                             {item.has_pdf ? (
                               <FileText
                                 className={`h-3.5 w-3.5 mx-auto ${
-                                  isInspecting ? 'text-white' : 'text-zinc-400 group-hover:text-zinc-200'
+                                  isInspecting ? 'text-zinc-100' : 'text-zinc-400 group-hover:text-zinc-200'
                                 }`}
                                 title={`Full Text PDF: ${item.doc_name}`}
                               />
@@ -2293,7 +2293,7 @@ export default function LibraryView({
                                 disabled={downloadingPdfDocIds.has(item.id)}
                                 className={`p-0.5 rounded transition-colors cursor-pointer ${
                                   isInspecting
-                                    ? 'text-zinc-300 hover:text-white'
+                                    ? 'text-zinc-300 hover:text-zinc-100'
                                     : 'text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800'
                                 }`}
                                 title="Download Open-Access Full-Text PDF (arXiv / Unpaywall)"
@@ -2320,7 +2320,7 @@ export default function LibraryView({
                               aria-label={`Actions for ${item.title || item.doc_name}`}
                               title="Actions"
                               className={`inline-flex items-center justify-center min-h-[24px] min-w-[24px] rounded cursor-pointer transition-colors ${
-                                isInspecting ? 'text-zinc-300 hover:text-white' : 'text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800'
+                                isInspecting ? 'text-zinc-300 hover:text-zinc-100' : 'text-zinc-500 hover:text-zinc-200 hover:bg-zinc-800'
                               }`}
                             >
                               <MoreHorizontal className="h-3.5 w-3.5" />
@@ -2537,7 +2537,7 @@ export default function LibraryView({
               </div>
 
               {/* Auto-download Open-Access full-text PDF checkbox */}
-              <label className="flex items-center gap-2 cursor-pointer select-none text-[11.5px] text-zinc-300 hover:text-white pt-0.5">
+              <label className="flex items-center gap-2 cursor-pointer select-none text-[11.5px] text-zinc-300 hover:text-zinc-100 pt-0.5">
                 <input
                   type="checkbox"
                   checked={autoDownloadPdfCheckbox}

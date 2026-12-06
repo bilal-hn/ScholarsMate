@@ -4,6 +4,7 @@ Automatically resolves and downloads open-access PDFs from arXiv, Unpaywall,
 Semantic Scholar, and publisher repositories, attaching them directly to references.
 """
 
+import asyncio
 import re
 import hashlib
 import logging
@@ -13,8 +14,7 @@ import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.ingestion.identifier_resolver import clean_doi, clean_arxiv_id
-from backend.ingestion.pipeline import process_path
-from backend.embeddings.vector_store import store_chunks
+from backend.ingestion.pipeline import ensure_pdf_indexed
 from backend.db import crud
 
 logger = logging.getLogger(__name__)
@@ -250,9 +250,13 @@ async def auto_download_and_attach_oa_pdf(
     if not doc:
         return {"success": False, "message": "Document not found in library."}
 
-    # If document already has a valid physical PDF file attached
+    # If document already has a valid physical PDF file attached, still ensure it is indexed
     existing_file = uploads_dir / doc.doc_name if doc.doc_name else None
     if existing_file and existing_file.exists() and doc.doc_name.lower().endswith(".pdf") and (doc.file_size_bytes or 0) > 0:
+        try:
+            await asyncio.to_thread(ensure_pdf_indexed, existing_file, doc.doc_name)
+        except Exception as e:
+            logger.warning(f"[OA Downloader] Warning: RAG indexing check failed for '{doc.doc_name}': {e}")
         return {
             "success": True,
             "message": "Full-text PDF is already attached and indexed.",
@@ -295,9 +299,7 @@ async def auto_download_and_attach_oa_pdf(
 
     # Step 4: Index chunks for RAG vector search
     try:
-        chunks = process_path(str(target_path))
-        if chunks:
-            store_chunks(chunks)
+        await asyncio.to_thread(ensure_pdf_indexed, target_path, target_path.name)
     except Exception as e:
         logger.warning(f"[OA Downloader] Warning: RAG indexing encountered issue: {e}")
 

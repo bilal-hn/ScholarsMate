@@ -251,7 +251,7 @@ async def consolidate_batch_memories_async(
     Periodic background worker: extracts durable memories from a multi-turn
     conversation window and persists them with category-scoped superseding.
 
-    Called from main.py at turn 3, then every 5 turns — NOT after every query.
+    Called from main.py every 5 turns — NOT after every query.
     Always routes to the cheapest available model (pick_brain_extraction_model).
     """
     if not user_id or not dialogue_window:

@@ -128,6 +128,29 @@ You are a research analyst. Provide a detailed, structured technical summary of 
             paper_summaries.append(f"### Paper Analysis: {doc_name}\nExtraction unavailable due to model error.")
 
     combined_summaries = "\n\n".join(paper_summaries)
+    q_lower = query.lower()
+    wants_lit_review = any(
+        kw in q_lower
+        for kw in ("literature review", "methodological comparison", "comparison matrix", "research gaps")
+    )
+
+    if wants_lit_review:
+        synthesis_instruction = (
+            "### SYNTHESIZED LITERATURE REVIEW:\n"
+            "Provide a publication-grade Literature Review featuring:\n"
+            "1. Abstract & Executive Summary\n"
+            "2. Methodological Comparison Matrix (Markdown Table: Document | Methodology | Strengths | Limitations)\n"
+            "3. Thematic Synthesis & Contrastive Analysis\n"
+            "4. Identified Research Gaps"
+        )
+    else:
+        synthesis_instruction = (
+            "### SYNTHESIZED ANSWER:\n"
+            "Answer the user's question directly, clearly, and thoroughly using the paper extractions above. "
+            "Cite specific papers and findings naturally. Do NOT format the response as a formal literature review "
+            "with an abstract or methodological comparison matrix unless the user asked for one."
+        )
+
     reduce_prompt = f"""
 {MAIN_RAG_PROMPT}
 
@@ -135,15 +158,10 @@ You are a research analyst. Provide a detailed, structured technical summary of 
 {combined_summaries}
 
 ---
-### USER LITERATURE REVIEW REQUEST:
+### USER REQUEST:
 {query}
 
-### SYNTHESIZED LITERATURE REVIEW:
-Provide a publication-grade Literature Review featuring:
-1. Abstract & Executive Summary
-2. Methodological Comparison Matrix (Markdown Table: Document | Methodology | Strengths | Limitations)
-3. Thematic Synthesis & Contrastive Analysis
-4. Identified Research Gaps
+{synthesis_instruction}
 """.strip()
 
     try:
