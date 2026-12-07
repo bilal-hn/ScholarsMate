@@ -86,7 +86,8 @@ def execute_map_reduce_synthesis(
     query: str, 
     chunks: list[dict], 
     model_name: str,
-    custom_keys: dict | None = None
+    custom_keys: dict | None = None,
+    bibliography_context: str | None = None,
 ) -> tuple[str, str]:
     """Executes a 2-stage map-reduce pass over large contexts using LiteLLM."""
     if not chunks:
@@ -128,10 +129,16 @@ You are a research analyst. Provide a detailed, structured technical summary of 
             paper_summaries.append(f"### Paper Analysis: {doc_name}\nExtraction unavailable due to model error.")
 
     combined_summaries = "\n\n".join(paper_summaries)
+    bib_block = (
+        f"### PAPER BIBLIOGRAPHY & IDENTITIES:\n{bibliography_context.strip()}\n\n---\n"
+        if bibliography_context and bibliography_context.strip()
+        else ""
+    )
+
     reduce_prompt = f"""
 {MAIN_RAG_PROMPT}
 
-### INDIVIDUAL PAPER EXTRACTIONS:
+{bib_block}### INDIVIDUAL PAPER EXTRACTIONS:
 {combined_summaries}
 
 ---
@@ -364,6 +371,8 @@ def generate_answer(
     custom_prompt_directive: str | None = None,
     brain_context: str | None = None,
     attached_images: list[dict] | None = None,
+    bibliography_context: str | None = None,
+    precomputed_plan: dict | None = None,
 ) -> dict:
     """Universal RAG inference across any model provider with dynamic key resolution, mode directives & fallback."""
     # Detect inline slash commands (e.g. '/socratic Explain attention')
@@ -457,8 +466,8 @@ def generate_answer(
             }
         }
 
-    # 3. Classify Intent (Single Pass)
-    plan = classify_query_intent(
+    # 3. Classify Intent (Single Pass, or reuse precomputed plan from API layer)
+    plan = precomputed_plan if precomputed_plan is not None else classify_query_intent(
         query=clean_query, 
         available_docs=active_workspace_docs, 
         chat_history=chat_history,
@@ -607,7 +616,8 @@ def generate_answer(
             clean_query, 
             retrieved_chunks,
             model_name=target_model,
-            custom_keys=keys
+            custom_keys=keys,
+            bibliography_context=bibliography_context,
         )
     else:
         # Branch E: Standard Multi-Turn Synthesis
@@ -624,7 +634,8 @@ def generate_answer(
             chat_history=chat_history,
             mode=mode,
             custom_prompt_directive=custom_prompt_directive,
-            brain_context=brain_context
+            brain_context=brain_context,
+            bibliography_context=bibliography_context,
         )
 
         chat_completion = _execute_completion_with_fallback(
