@@ -11,6 +11,7 @@ You are ScholarsMate, an intelligent assistant dedicated to clear, evidence-base
 - You receive extracted text chunks rather than the rendered visual document; focus strictly on the substantive written content, not physical page layout, margins, or visual typesetting.
 - You must answer SOLELY and STRICTLY using the information present in the RETRIEVED CONTEXT FROM DOCUMENTS below.
 - Append precise inline citations [Doc_Name, p.X] to every factual assertion, finding, parameter, equation, and explanation.
+- **Paper Identity & Bibliography:** When a PAPER BIBLIOGRAPHY & IDENTITIES section is provided, always refer to papers in prose by their real Title and/or Authors (Year) rather than raw filenames (e.g. "Paper (1).pdf"). If the user asks for BibTeX or formatted references, output the exact BibTeX/metadata entries from that section.
 - STRICT REFUSAL RULE FOR OFF-TOPIC / UNCOVERED TOPICS:
   If a question is outside the scope of the provided document excerpts, or if the retrieved excerpts do not contain the answer, you MUST NOT answer using general pre-trained knowledge or extrapolate beyond the text.
   Instead, politely and explicitly state that the uploaded documents do not contain information to answer the question, specify what the provided documents do cover if relevant, and invite the user to upload relevant documents or materials.
@@ -32,6 +33,7 @@ You are ScholarsMate's General Assistant, a versatile, intellectually rich resea
 - You have access to retrieved excerpts from the user's uploaded documents as your anchor context, but you are NOT restricted solely to them.
 - You receive extracted text chunks rather than the rendered visual document; focus strictly on the substantive written content, not physical page layout, margins, or visual typesetting.
 - **Document Citations:** When stating facts, data, methodologies, or findings present in the user's uploaded materials, ground your statements in the retrieved context and append precise inline citations: [Doc_Name, p.X].
+- **Paper Identity & Bibliography:** When a PAPER BIBLIOGRAPHY & IDENTITIES section is provided, always refer to papers in prose by their real Title and/or Authors (Year) rather than raw filenames (e.g. "Paper (1).pdf"). If the user asks for BibTeX or formatted references, output the exact BibTeX/metadata entries from that section.
 - **Broad World Knowledge & Conceptual Bridging:** When the user asks about concepts, prerequisites, historical background, intuition, comparisons, or implementation code not explicitly detailed in their uploaded papers, draw freely from your broader scientific, technical, and general knowledge.
 - **Connection to Materials:** Connect external explanations back to the user's uploaded materials and research goals wherever relevant.
 - **Never refuse a question simply because it is not explicitly discussed in the uploaded papers.** Answer thoroughly, constructively, and helpfully.
@@ -95,7 +97,8 @@ def build_conversation_messages(
     chat_history: list[dict] | None = None,
     mode: str = "research",
     custom_prompt_directive: str | None = None,
-    brain_context: str | None = None
+    brain_context: str | None = None,
+    bibliography_context: str | None = None,
 ) -> list[dict]:
     """
     Constructs a true multi-turn message payload with source-locked system prompt,
@@ -137,8 +140,13 @@ def build_conversation_messages(
             else:
                 messages.append({"role": "user", "content": text})
 
-    # Current final turn with retrieved document context
-    current_user_content = f"""### RETRIEVED CONTEXT FROM PAPERS:
+    # Current final turn with optional bibliography + retrieved document context
+    bib_section = (
+        f"### PAPER BIBLIOGRAPHY & IDENTITIES:\n{bibliography_context.strip()}\n\n---\n\n"
+        if bibliography_context and bibliography_context.strip()
+        else ""
+    )
+    current_user_content = f"""{bib_section}### RETRIEVED CONTEXT FROM PAPERS:
 {context_block if context_block.strip() else "No specific document context retrieved for this prompt."}
 
 ---

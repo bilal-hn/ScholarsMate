@@ -120,15 +120,17 @@ from backend.ingestion.identifier_resolver import (
     enrich_document_from_file,
 )
 from backend.ingestion.bibtex_ris_parser import parse_bibliographic_content
-from backend.ingestion.citation_engine import format_citations_all, export_bibtex_file
+from backend.ingestion.citation_engine import format_citations_all, export_bibtex_file, format_bibtex
 from backend.ingestion.summary_worker import trigger_async_summary_generation
 from backend.embeddings.vector_store import store_chunks, get_or_create_collection, search_similar_chunks
 from backend.rag.retriever import build_context_block
+from backend.rag.modes import match_slash_command
+from backend.rag.router import classify_query_intent
 from backend.rag.generator import generate_answer, _execute_completion_with_fallback
 from backend.guardrails import GuardrailPipeline, RailAction, redact_secrets
 from backend.guardrails.input_rails import check_input_rails
 from backend.rag.literature_review import generate_literature_review
-from backend.rag.runtime import normalize_litellm_model_id, extract_reasoning_and_content
+from backend.rag.runtime import normalize_litellm_model_id, extract_reasoning_and_content, resolve_model_and_key
 from backend.rag.brain import build_brain_context, consolidate_batch_memories_async
 from backend.rag.image_extractor import extract_image_data
 
@@ -989,21 +991,82 @@ async def query_rag(
             else ""
         )
 
-        # 5. Generate answer via RAG Pipeline (with mode lens + Brain context + FR-11 instant summary cache hit)
+        # 5. Run input guardrails + slash-command stripping, collect bibliography, and route query
+        detected_mode, stripped_query = match_slash_command(request.query)
+        clean_query = stripped_query.strip() if detected_mode else request.query.strip()
+        effective_mode = detected_mode or target_mode
+
+        input_guard = GuardrailPipeline.run_input_rails(clean_query)
         start_time = time.perf_counter()
-        result = await asyncio.to_thread(
-            generate_answer,
-            query=request.query, 
-            top_k=getattr(request, "top_k", 10), 
-            explicit_docs=target_documents,
-            chat_history=history_list,
-            model_name=request.model_name,
-            custom_keys=request.custom_keys or {},
-            mode=target_mode,
-            custom_prompt_directive=getattr(request, "custom_prompt_directive", None),
-            brain_context=brain_context,
-            attached_images=getattr(request, "attached_images", None)
-        )
+        extra_chat_meta: Dict[str, Any] = {}
+        result = None
+
+        if input_guard.action == RailAction.BLOCK:
+            result = {
+                "query": request.query,
+                "answer": input_guard.sanitized_text,
+                "thinking_process": None,
+                "sources_used": [],
+                "mode_applied": effective_mode,
+                "guardrails": {
+                    "input_rails": input_guard.to_dict(),
+                    "retrieval_rails": None,
+                    "output_rails": None,
+                },
+            }
+        else:
+            sanitized_query = input_guard.sanitized_text
+            papers_meta = (
+                await _collect_papers_metadata(db, current_user.id, target_documents)
+                if target_documents
+                else {}
+            )
+            bibliography_context = _build_bibliography_context(papers_meta)
+            keys = request.custom_keys or {}
+            precomputed_plan = None
+            if target_documents:
+                router_model, _ = resolve_model_and_key(request.model_name, keys)
+                precomputed_plan = await asyncio.to_thread(
+                    classify_query_intent,
+                    query=sanitized_query,
+                    available_docs=target_documents,
+                    chat_history=history_list,
+                    model_name=router_model,
+                    custom_keys=keys,
+                )
+
+            if (
+                precomputed_plan
+                and precomputed_plan.get("task_type") == "literature_review"
+                and target_documents
+            ):
+                result, extra_chat_meta = await _try_inline_literature_review(
+                    query=request.query,
+                    sanitized_query=sanitized_query,
+                    plan=precomputed_plan,
+                    target_documents=target_documents,
+                    papers_meta=papers_meta,
+                    model_name=request.model_name,
+                    keys=keys,
+                    mode=effective_mode,
+                )
+
+            if result is None:
+                result = await asyncio.to_thread(
+                    generate_answer,
+                    query=request.query,
+                    top_k=getattr(request, "top_k", 10),
+                    explicit_docs=target_documents,
+                    chat_history=history_list,
+                    model_name=request.model_name,
+                    custom_keys=keys,
+                    mode=target_mode,
+                    custom_prompt_directive=getattr(request, "custom_prompt_directive", None),
+                    brain_context=brain_context,
+                    attached_images=getattr(request, "attached_images", None),
+                    bibliography_context=bibliography_context,
+                    precomputed_plan=precomputed_plan,
+                )
         duration_sec = round(time.perf_counter() - start_time, 2)
         prompt_words = len(request.query.split()) + (len(target_documents or []) * 120)
         completion_words = len(result["answer"].split()) + len((result.get("thinking_process") or "").split())
@@ -1021,6 +1084,7 @@ async def query_rag(
             "brainApplied": bool(brain_context),
             "attachedImagesCount": len(request.attached_images) if getattr(request, "attached_images", None) else 0,
             "guardrails": result.get("guardrails"),
+            **extra_chat_meta,
         }
 
         # Stop: the client aborted the request, so persist neither turn.
@@ -2040,6 +2104,69 @@ def _prune_lit_review_jobs() -> None:
     ]
     for jid in expired:
         _LIT_REVIEW_JOBS.pop(jid, None)
+
+
+async def _try_inline_literature_review(
+    query: str,
+    sanitized_query: str,
+    plan: Dict[str, Any],
+    target_documents: List[str],
+    papers_meta: Dict[str, Dict[str, Any]],
+    model_name: Optional[str],
+    keys: Dict[str, Any],
+    mode: str,
+) -> tuple[Optional[Dict[str, Any]], Dict[str, Any]]:
+    """Runs Literature Review Studio inline for explicit chat literature-review requests."""
+    review_docs = plan.get("target_docs") or target_documents
+    review_res = await asyncio.to_thread(
+        generate_literature_review,
+        doc_names=review_docs,
+        research_focus=plan.get("focus_topic") or sanitized_query,
+        depth="detailed",
+        model_name=model_name,
+        custom_keys=keys,
+        custom_headings=plan.get("custom_headings") or None,
+        papers_metadata=papers_meta,
+    )
+    if not review_res or "error" in review_res:
+        return None, {}
+
+    used_docs = review_res.get("doc_names") or review_docs
+    paper_label = f"{len(used_docs)} papers" if len(used_docs) != 1 else "1 paper"
+    title = review_res.get("title") or "Literature Review"
+    result = {
+        "query": query,
+        "answer": (
+            f"I have synthesized a literature review across {paper_label}: **{title}**.\n\n"
+            "Open it in Literature Review Studio to read or download the PDF."
+        ),
+        "thinking_process": None,
+        "sources_used": [{"doc_name": d, "page_number": 1} for d in used_docs],
+        "mode_applied": mode,
+        "guardrails": None,
+    }
+    return result, {"type": "literature_review", "monograph": review_res}
+
+
+def _build_bibliography_context(papers_metadata: Dict[str, Dict[str, Any]]) -> str:
+    """Formats paper titles, authors, years, identifiers, and BibTeX entries for LLM context."""
+    if not papers_metadata:
+        return ""
+    blocks: List[str] = []
+    for doc_name, meta in papers_metadata.items():
+        title = meta.get("title") or doc_name
+        authors = meta.get("authors") or "Unknown"
+        year = meta.get("year") or "n.d."
+        venue = meta.get("venue") or ""
+        doi = meta.get("doi") or ""
+        bibtex = format_bibtex({**meta, "doc_name": doc_name})
+        header = f"- File: `{doc_name}` | Title: {title} | Authors: {authors} | Year: {year}"
+        if venue:
+            header += f" | Venue: {venue}"
+        if doi:
+            header += f" | DOI: {doi}"
+        blocks.append(f"{header}\n  BibTeX:\n```bibtex\n{bibtex}\n```")
+    return "\n".join(blocks)
 
 
 async def _collect_papers_metadata(

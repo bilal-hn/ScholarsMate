@@ -128,6 +128,39 @@ def _truncate_history(chat_history: list | None, per_message: int = 400) -> str:
     return "\n".join(lines)
 
 
+_BIB_CUES_RE = re.compile(
+    r"\b(bib|bibtex|bibliography|references?|citations?|cite|titles?|authors?|doi)\b",
+    re.IGNORECASE,
+)
+
+
+def _finalize_plan(plan: dict, query: str, available_docs: list[str]) -> dict:
+    """Normalizes task_type, focus_topic, custom_headings, and guards against metadata_only/cached_summary on bibliography queries."""
+    task_type = (plan.get("task_type") or "qa").lower().strip()
+    if task_type not in {"qa", "literature_review", "bibliography"}:
+        task_type = "qa"
+    plan["task_type"] = task_type
+    plan["focus_topic"] = str(plan.get("focus_topic") or "").strip()
+
+    raw_headings = plan.get("custom_headings")
+    if isinstance(raw_headings, list):
+        plan["custom_headings"] = [str(h).strip() for h in raw_headings if str(h).strip()]
+    else:
+        plan["custom_headings"] = []
+
+    if _BIB_CUES_RE.search(query):
+        if plan.get("retrieval_mode") in {"metadata_only", "cached_summary"}:
+            plan["retrieval_mode"] = "per_document_search" if len(available_docs) > 1 else "vector_search"
+            plan.pop("cached_content", None)
+        if plan.get("generation_mode") == "no_llm":
+            plan["generation_mode"] = "single_pass"
+        plan["is_meta_query"] = False
+        if plan["task_type"] == "qa":
+            plan["task_type"] = "bibliography"
+
+    return plan
+
+
 def sanitize_plan(plan: dict, query: str, available_docs: list[str]) -> dict:
     """Normalize router JSON so intent, retrieval mode, and docs stay consistent."""
     fallback_k = evaluate_query_scope_fallback(query)
@@ -154,7 +187,7 @@ def sanitize_plan(plan: dict, query: str, available_docs: list[str]) -> dict:
             plan["retrieval_mode"] = "vector_search" if len(available_docs) <= 1 else "per_document_search"
             plan["is_meta_query"] = False
             plan["recommended_top_k"] = fallback_k
-            return plan
+            return _finalize_plan(plan, query, available_docs)
 
         plan["intent"] = intent
         plan["scope"] = "none"
@@ -162,7 +195,7 @@ def sanitize_plan(plan: dict, query: str, available_docs: list[str]) -> dict:
         plan["retrieval_mode"] = "none"
         plan["is_meta_query"] = False
         plan["recommended_top_k"] = 0
-        return plan
+        return _finalize_plan(plan, query, available_docs)
 
     plan["intent"] = intent
     
@@ -196,7 +229,7 @@ def sanitize_plan(plan: dict, query: str, available_docs: list[str]) -> dict:
                 plan["generation_mode"] = "no_llm"
                 plan["cached_content"] = cached_summary
                 plan["recommended_top_k"] = 0
-                return plan
+                return _finalize_plan(plan, query, available_docs)
 
     if retrieval_mode == "full_text" and len(target_docs) > 1:
         retrieval_mode = "per_document_search"
@@ -208,7 +241,7 @@ def sanitize_plan(plan: dict, query: str, available_docs: list[str]) -> dict:
     if retrieval_mode == "per_document_search":
         plan["recommended_top_k"] = max(int(plan.get("recommended_top_k") or 6), max(6, 3 * max(len(target_docs), 1)))
 
-    return plan
+    return _finalize_plan(plan, query, available_docs)
 
 
 def classify_query_intent(
@@ -234,8 +267,11 @@ def classify_query_intent(
         r"\bshow\s+(my\s+)?(papers|documents|files|workspace)\b",
         r"\bwhat\s+files\s+are\s+in\s+this\s+(workspace|chat)\b",
     ]
-    content_intent_cues = ["about", "summary", "summarise", "summarize", "topic", "topics", "content", "contents", "explain", "findings", "discuss", "cover", "tell me"]
-    has_content_intent = any(w in lowered for w in content_intent_cues)
+    content_intent_cues = [
+        "about", "summary", "summarise", "summarize", "topic", "topics",
+        "content", "contents", "explain", "findings", "discuss", "cover", "tell me",
+    ]
+    has_content_intent = any(w in lowered for w in content_intent_cues) or bool(_BIB_CUES_RE.search(lowered))
     if not has_content_intent and any(re.search(p, lowered) for p in meta_patterns):
         return {
             "intent": "NEW_QUERY",
@@ -257,7 +293,7 @@ def classify_query_intent(
         r"\btell\s+me\s+about\s+(the|these|all)\s+(papers|documents|studies)\b",
     ]
     if available_docs and any(re.search(p, lowered) for p in multi_doc_summary_keywords):
-        return {
+        return _finalize_plan({
             "intent": "NEW_QUERY",
             "scope": "full_corpus",
             "target_docs": available_docs,
@@ -266,7 +302,7 @@ def classify_query_intent(
             "is_meta_query": False,
             "query_depth": "broad_synthesis",
             "recommended_top_k": max(12, 4 * len(available_docs)),
-        }
+        }, clean_query, available_docs)
 
     # Fast-Path 2: Deterministic Target + Summary Cache Check (Bypasses LLM Router entirely)
     resolved_targets = resolve_target_documents(clean_query, available_docs)
@@ -349,9 +385,17 @@ Recent Chat History:
 
 User Query: "{clean_query}"
 
+Task Type:
+- qa: default for normal questions, evidence-based questions, follow-ups, explanations, and comparisons.
+- literature_review: ONLY when the user explicitly asks to write, generate, create, or extend a formal literature review / literature study across their papers. When selected, put any focus/instructions into "focus_topic" and any requested section headings into "custom_headings".
+- bibliography: when the user asks for references, citations, BibTeX entries, paper titles, or authors (NEVER use metadata_only/no_llm for this).
+
 JSON schema:
 {{
   "intent": "CONVERSATIONAL" | "GENERAL_KNOWLEDGE" | "FOLLOW_UP" | "NEW_QUERY",
+  "task_type": "qa" | "literature_review" | "bibliography",
+  "focus_topic": "",
+  "custom_headings": [],
   "scope": "single" | "named_subset" | "full_corpus" | "none",
   "target_docs": ["filename1.pdf"],
   "retrieval_mode": "full_text" | "vector_search" | "per_document_search" | "metadata_only" | "none",
