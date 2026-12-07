@@ -41,6 +41,7 @@ import {
   ensureLibraryDocIndexedAPI
 } from './services/api';
 import { getSavedTheme, saveTheme, toggleTheme } from './theme/constants';
+import { useThemeFavicon } from './theme/useThemeFavicon';
 import AnimatedThemeCanvas from './components/theme/AnimatedThemeCanvas';
 import { AlertCircle, RefreshCw } from 'lucide-react';
 
@@ -109,6 +110,7 @@ return () => window.removeEventListener('popstate', handlePopState);
 
   // Active UI Theme
   const [currentTheme, setCurrentTheme] = useState(() => getSavedTheme());
+  useThemeFavicon(currentTheme);
 
   // Global Cmd+K / Ctrl+K keyboard shortcut for Conversation Search
   useEffect(() => {

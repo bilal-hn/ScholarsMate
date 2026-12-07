@@ -10,12 +10,12 @@ const PALETTES = {
     white: 0xf1f1ef, black: 0x232a38, king: 0xe0665f, accent: 0xe0665f,
     dust: 0xf3c9a0, key: 0xfff0dc, ground: 0x8a93a6,
   },
-  // Clarity / Light — matches the project's Studio Porcelain (#ffffff / #f4f4f5 / #09090b)
-  // with clear slate-grey dark squares so the checkerboard reads crisply in light mode.
+  // Clarity / Light — matches the project's Studio Porcelain (#ffffff / #e4e4e7 / #09090b)
+  // with a slightly deeper cool-grey backdrop so white pieces and board contrast cleanly.
   clarity: {
-    bg: 0xf4f4f5, sq1: 0xfafafa, sq2: 0x71717a, frame: 0x3f3f46,
+    bg: 0xe4e4e7, sq1: 0xfafafa, sq2: 0x52525b, frame: 0x27272a,
     white: 0xffffff, black: 0x27272a, king: 0x09090b, accent: 0x09090b,
-    dust: 0x71717a, key: 0xffffff, ground: 0xa1a1aa,
+    dust: 0x52525b, key: 0xffffff, ground: 0x71717a,
   },
   original: {
     bg: 0x0b0b0c, sq1: 0xd6d6d6, sq2: 0x3a3a3b, frame: 0x19191a,
