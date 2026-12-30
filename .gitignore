@@ -7,7 +7,8 @@ venv/
 
 # Environment / secrets
 .env
-.env.local
+.env.*
+!.env.example
 
 # Generated databases, vector stores, and upload data
 chroma_db/
@@ -17,12 +18,9 @@ backend/chroma_db/
 *.bin
 *.pickle
 data/
-data/*.pdf
-data/uploads/
 
 # Frontend
-frontend/node_modules/
-frontend/.next/
+node_modules/
 frontend/dist/
 
 # OS/editor
@@ -30,5 +28,7 @@ frontend/dist/
 .vscode/
 .idea/
 
-# Playwright MCP scratch output
+# Local tools and planning
+.planning/
+.pytest_cache/
 .playwright-mcp/

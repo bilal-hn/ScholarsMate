@@ -12,3 +12,14 @@ frontend/dist
 docs/
 figures/
 obsidian_vault/
+.agents/
+.planning/
+context/
+.aws/
+.codex/
+**/.env
+**/.env.*
+data/
+chroma_db/
+**/*.db
+**/*.sqlite3

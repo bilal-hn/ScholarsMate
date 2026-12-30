@@ -1,14 +1,13 @@
 # =============================================================================
 # STAGE 1: FRONTEND BUILD (React + Vite)
 # =============================================================================
-FROM node:20-alpine AS frontend-builder
+FROM node:22-alpine AS frontend-builder
 WORKDIR /app/frontend
 
 COPY frontend/package*.json ./
 RUN npm ci
 
 COPY frontend/ ./
-COPY .env* ./
 ARG VITE_GOOGLE_CLIENT_ID=1006343471088-k89pd7kusa1lasi2i1e04792gb6fghc4.apps.googleusercontent.com
 ENV VITE_GOOGLE_CLIENT_ID=$VITE_GOOGLE_CLIENT_ID
 RUN npm run build
@@ -58,7 +57,6 @@ RUN pip install --no-cache-dir --upgrade pip && \
 
 # Copy application source code
 COPY backend/ ./backend/
-COPY .env* ./
 
 # Copy built frontend assets from Stage 1
 COPY --from=frontend-builder /app/frontend/dist ./frontend/dist
